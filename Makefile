@@ -1,11 +1,13 @@
 .PHONY: check lint format test test-integration test-all \
-	db-up db-down db-shell db-init ingest snapshot
+	db-up db-down db-shell db-init ingest snapshot \
+	notebooks-strip notebooks-run
 
 # --- Code quality -----------------------------------------------------------
 
 check:
 	uv run ruff check .
 	uv run ruff format --check .
+	uv run nbstripout --verify notebooks/*.ipynb
 	uv run pytest -m "not integration"
 
 lint:
@@ -45,3 +47,15 @@ ingest:
 
 snapshot:
 	uv run fintech-larper snapshot
+
+# --- Notebooks --------------------------------------------------------------
+# Notebooks are committed without outputs (clean diffs); key figures are saved
+# to docs/figures/. Run `make notebooks-strip` before committing a notebook.
+
+notebooks-strip:
+	uv run nbstripout notebooks/*.ipynb
+
+notebooks-run:
+	for nb in notebooks/*.ipynb; do \
+		uv run jupyter nbconvert --to notebook --execute "$$nb" --output-dir data/notebook-runs || exit 1; \
+	done
