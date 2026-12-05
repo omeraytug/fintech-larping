@@ -30,6 +30,27 @@ def content_hash(df: pd.DataFrame) -> str:
     return hashlib.sha256(payload).hexdigest()
 
 
+class SnapshotMismatchError(RuntimeError):
+    pass
+
+
+def load_snapshot(path: Path, expected_sha256: str | None = None) -> pd.DataFrame:
+    """Read a frozen snapshot; verify its content hash when one is expected.
+
+    This is the read path for experiments (V1 spec §2): never the live DB.
+    """
+    df = pd.read_parquet(path)
+    df["session_date"] = pd.to_datetime(df["session_date"])
+    if expected_sha256 is not None:
+        actual = content_hash(df)
+        if actual != expected_sha256:
+            raise SnapshotMismatchError(
+                f"{path}: content hash {actual} does not match expected "
+                f"{expected_sha256}. The data differs from the frozen snapshot."
+            )
+    return df
+
+
 def export_snapshot(
     engine: Engine, out_dir: Path, start: date, end: date
 ) -> SnapshotInfo:
