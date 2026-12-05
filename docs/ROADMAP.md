@@ -1,0 +1,73 @@
+# Fintech Larper — Build Roadmap
+
+Milestones for building V1. Each milestone ships as one or more small
+feature-branch PRs that pass `make check` in CI.
+
+Key design rule: models write **raw forecasts** (point + a dense set of
+quantiles per model × ticker × origin × horizon) to storage. Metrics are
+computed afterwards from stored forecasts, so modeling can proceed before
+metric decisions are final and metric changes never require re-running models.
+
+## M0 — Repo foundation
+
+- [x] Move project description into `docs/`
+- [x] Rewrite README
+- [x] `src/` package layout (`fintech_larper`), build backend
+- [x] pytest + `make test`; `make check` = lint + format + tests
+- [x] CI runs `make check`
+- [x] This roadmap
+
+## M1 — Data layer: yfinance → validation → PostgreSQL
+
+- [ ] `docker-compose.yml` with Postgres (first use of Docker), `.env.example`
+- [ ] `make db-up` / `db-down` / `db-shell` / `db-init`
+- [ ] Config (tickers, date boundaries) as single source of truth
+- [ ] Schema: `tickers`, `daily_bars`, `ingestion_runs`, `forecasts`
+- [ ] Idempotent ingestion (upsert) + `ingestion_runs` audit rows
+- [ ] Validators (from `scripts/validate_yfinance.py`) + XNYS session-gap check
+- [ ] `load_bars()` — the only read path for ML code
+- [ ] Unit tests (validators, mocked ingestion) + Postgres integration tests in CI
+- [ ] Frozen data snapshot + checksum for reproducibility
+
+## M2 — EDA (Jupyter notebooks)
+
+- [ ] `01_data_quality.ipynb` — coverage, gaps, splits, dividends
+- [ ] `02_eda.ipynb` — returns, volatility, ACF/PACF, scale differences
+- [ ] `docs/EDA_FINDINGS.md`
+
+## M3 — Decisions #10, #11, #12 (decided together)
+
+- [ ] #10 point metrics and cross-stock aggregation
+- [ ] #11 uncertainty representation, levels, and metrics
+- [ ] #12 `docs/V1_EXPERIMENT_SPEC.md` (origins, leakage review, refit cadence)
+
+## M4 — Evaluation framework + baselines
+
+- [ ] XNYS calendar + forecast-origin generation
+- [ ] Expanding walk-forward splitter with leakage guard tests
+- [ ] `Forecaster` interface + resumable runner writing to `forecasts`
+- [ ] Naive, Drift, AutoARIMA (statsforecast)
+
+## M5 — Metrics + first results report
+
+- [ ] Metrics module (per M3) with unit tests
+- [ ] Report tables + `03_baseline_results.ipynb`
+
+## M6 — MLflow experiment tracking
+
+## M7 — TimesFM-3 zero-shot
+
+## M8 — Kronos zero-shot
+
+## M9 — Kronos fine-tuned (leakage-safe)
+
+## M10 — XGBoost + N-HiTS
+
+(Likely introduce a Dockerfile for the experiment runtime around here.)
+
+## M11 — V1 results write-up, then V2 (OHLCV)
+
+## Later
+
+Container registry → Terraform/cloud → CD → Kubernetes → Helm → Argo CD →
+monitoring → Argo Workflows. Planned once V1 is done.
