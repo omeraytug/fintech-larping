@@ -37,22 +37,24 @@ metric decisions are final and metric changes never require re-running models.
 
 ## M3 — Decisions #10, #11, #12 (decided together)
 
-- [ ] #10 point metrics and cross-stock aggregation
-- [ ] #11 uncertainty representation, levels, and metrics
-- [ ] #12 `docs/V1_EXPERIMENT_SPEC.md` (origins, leakage review, refit cadence)
+- [x] #10 point metrics and cross-stock aggregation
+- [x] #11 uncertainty representation, levels, and metrics
+- [x] #12 `docs/V1_EXPERIMENT_SPEC.md` (origins, leakage review, refit cadence)
 
 ## M4 — Evaluation framework + baselines
 
-- [ ] XNYS calendar + forecast-origin generation
+- [ ] Forecast-origin and refit-schedule generation (daily origins,
+      refits every 20 / 240 sessions — `V1_EXPERIMENT_SPEC.md` §3)
 - [ ] `load_snapshot()` read path; runs read the frozen snapshot and record
       its hash (Yahoo back-adjusts history — see `EDA_FINDINGS.md` §3)
 - [ ] Expanding walk-forward splitter with leakage guard tests
 - [ ] `Forecaster` interface + resumable runner writing to `forecasts`
-- [ ] Naive, Drift, AutoARIMA (statsforecast)
+- [ ] Naive, Drift, AutoARIMA (statsforecast), 9 quantiles each
 
 ## M5 — Metrics + first results report
 
-- [ ] Metrics module (per M3) with unit tests
+- [ ] Metrics module per `V1_EXPERIMENT_SPEC.md` §5 with unit tests
+- [ ] Paired moving-block bootstrap CIs
 - [ ] Report tables + `03_baseline_results.ipynb`
 
 ## M6 — MLflow experiment tracking
