@@ -28,16 +28,23 @@ model-appropriate information.
 - [Project decisions](docs/PROJECT_DECISIONS.md) — what has been decided and why
 - [Pre-coding TODO](docs/PRE_CODING_TODO.md) — remaining research/decisions
 - [Roadmap](docs/ROADMAP.md) — build milestones and progress
+- [Data pipeline](docs/DATA.md) — ingestion, validation, tables, snapshots
 
 ## Development
 
-Requires [uv](https://docs.astral.sh/uv/) and Python 3.13.
+Requires [uv](https://docs.astral.sh/uv/), Python 3.13, and Docker.
 
 ```bash
-uv sync --dev   # install
-make check      # lint + format check + tests (same as CI)
-make format     # auto-fix lint and formatting
-make test       # tests only
+uv sync --dev          # install
+make check             # lint + format check + unit tests (same as CI)
+make format            # auto-fix lint and formatting
+make test              # unit tests only
+
+cp .env.example .env   # then set POSTGRES_PASSWORD (gitignored, never committed)
+make db-up             # start PostgreSQL (Docker Compose)
+make db-init           # create tables
+make ingest            # load market data from Yahoo Finance
+make test-integration  # tests that need the database
 ```
 
 Work happens on feature branches → pull request → CI + Claude review →
