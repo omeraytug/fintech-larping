@@ -211,3 +211,4 @@ This lives in the database for now, and in MLflow from M6.
 | Date | Change | Reason |
 |---|---|---|
 | 2026-12-05 | Initial specification | M3 decisions #10–#12 |
+| 2026-12-05 | Clarified §4: naive, drift, and ARIMA model the **log** close (statsforecast), so their Gaussian intervals are log-normal in price space and the naive median is exactly `P_t`. No change to protocol. | In price space a variance estimated over 2016–2026 mixes very different price levels (e.g. NVDA), making intervals meaningless. |
