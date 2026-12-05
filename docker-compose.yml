@@ -1,0 +1,19 @@
+services:
+  postgres:
+    image: postgres:17
+    container_name: fintech-larper-db
+    # POSTGRES_USER, POSTGRES_PASSWORD and POSTGRES_DB come from .env
+    # (copy .env.example). Compose refuses to start if .env is missing.
+    env_file: .env
+    ports:
+      - "${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 2s
+      timeout: 5s
+      retries: 15
+
+volumes:
+  pgdata:
