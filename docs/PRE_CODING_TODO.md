@@ -203,4 +203,4 @@ Write V1 experiment specification (#12)
 Start implementation
 ```
 
-**Next task:** Choose the custom model for Decision #8.
+**Next task:** Choose evaluation metrics for Decision #10 (see `ROADMAP.md`, M3).

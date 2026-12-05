@@ -1,39 +1,44 @@
-# Financial Time-Series Forecasting
+# Fintech Larper
 
-A learning project for building an end-to-end **CI/CD and MLOps
-workflow** around a financial time-series forecasting problem.
+A learning project that builds an end-to-end **CI/CD and MLOps workflow**
+around a real ML workload: multi-horizon stock price forecasting.
 
-## Project Goal
+## The ML problem
 
-The project will forecast the **next trading day's closing stock price
-(t+1)** for a basket of stocks. Each stock will be modeled
-independently.
+Forecast the daily **`Close`** price of five U.S. stocks — **NVDA, FDS,
+XOM, HAE, JJSF** — over the full `t+1 … t+20` trading-session trajectory,
+reporting primarily at `t+1`, `t+5`, and `t+20`, with prediction intervals.
 
-Forecasts will include both a **point prediction** and **prediction
-intervals** to represent uncertainty.
+Models compared under one expanding-window walk-forward evaluation
+(2016–2021 initial training, 2022 → 2026-10-02 evaluation, 20-session steps):
 
-Three modeling approaches are planned:
+| Role | Model |
+|---|---|
+| Baselines | Naive / random walk, Drift, ARIMA |
+| General foundation model | TimesFM-3 (zero-shot) |
+| Finance foundation model | Kronos (zero-shot and fine-tuned) |
+| Custom models | XGBoost, N-HiTS |
 
-1.  **Zero-shot time-series foundation model**
-2.  **Pretrained/adapted model**, potentially fine-tuned on financial
-    data
-3.  **Custom model** trained from scratch
+Inputs grow across versions: **V1** OHLC → **V2** OHLCV → **V3** richer,
+model-appropriate information.
 
-The models will be evaluated using the same walk-forward forecasting
-setup and compared against a simple naive baseline.
+## Docs
 
-## MLOps Roadmap
+- [Project description](docs/PROJECT_DESCRIPTION.md) — background and philosophy
+- [Project decisions](docs/PROJECT_DECISIONS.md) — what has been decided and why
+- [Pre-coding TODO](docs/PRE_CODING_TODO.md) — remaining research/decisions
+- [Roadmap](docs/ROADMAP.md) — build milestones and progress
 
-The project will gradually be extended with:
+## Development
 
--   Automated testing and CI
--   Docker
--   MLflow
--   Infrastructure as Code with Terraform
--   Kubernetes and Helm
--   Argo CD / Argo Workflows
--   Model and system monitoring
+Requires [uv](https://docs.astral.sh/uv/) and Python 3.13.
 
-Model selection, the stock basket, data source, evaluation metrics, and
-other modeling details will be decided during the research and
-experimentation phases.
+```bash
+uv sync --dev   # install
+make check      # lint + format check + tests (same as CI)
+make format     # auto-fix lint and formatting
+make test       # tests only
+```
+
+Work happens on feature branches → pull request → CI + Claude review →
+merge into protected `main`.

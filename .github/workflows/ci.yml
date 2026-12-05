@@ -21,8 +21,5 @@ jobs:
       - name: Install dependencies
         run: uv sync --dev
 
-      - name: Run Ruff lint
-        run: uv run ruff check .
-
-      - name: Check Ruff formatting
-        run: uv run ruff format --check .
+      - name: Lint, format check, and tests
+        run: make check
