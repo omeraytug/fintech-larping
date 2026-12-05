@@ -31,9 +31,9 @@ metric decisions are final and metric changes never require re-running models.
 
 ## M2 — EDA (Jupyter notebooks)
 
-- [ ] `01_data_quality.ipynb` — coverage, gaps, splits, dividends
-- [ ] `02_eda.ipynb` — returns, volatility, ACF/PACF, scale differences
-- [ ] `docs/EDA_FINDINGS.md`
+- [x] `01_data_quality.ipynb` — coverage, gaps, splits, dividends
+- [x] `02_eda.ipynb` — returns, volatility, ACF/PACF, scale differences
+- [x] `docs/EDA_FINDINGS.md`
 
 ## M3 — Decisions #10, #11, #12 (decided together)
 
@@ -44,6 +44,8 @@ metric decisions are final and metric changes never require re-running models.
 ## M4 — Evaluation framework + baselines
 
 - [ ] XNYS calendar + forecast-origin generation
+- [ ] `load_snapshot()` read path; runs read the frozen snapshot and record
+      its hash (Yahoo back-adjusts history — see `EDA_FINDINGS.md` §3)
 - [ ] Expanding walk-forward splitter with leakage guard tests
 - [ ] `Forecaster` interface + resumable runner writing to `forecasts`
 - [ ] Naive, Drift, AutoARIMA (statsforecast)

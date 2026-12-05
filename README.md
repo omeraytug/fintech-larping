@@ -29,13 +29,14 @@ model-appropriate information.
 - [Pre-coding TODO](docs/PRE_CODING_TODO.md) — remaining research/decisions
 - [Roadmap](docs/ROADMAP.md) — build milestones and progress
 - [Data pipeline](docs/DATA.md) — ingestion, validation, tables, snapshots
+- [EDA findings](docs/EDA_FINDINGS.md) — what the data looks like and what it implies
 
 ## Development
 
 Requires [uv](https://docs.astral.sh/uv/), Python 3.13, and Docker.
 
 ```bash
-uv sync --dev          # install
+uv sync                # install (dev + notebook dependencies)
 make check             # lint + format check + unit tests (same as CI)
 make format            # auto-fix lint and formatting
 make test              # unit tests only
@@ -45,6 +46,9 @@ make db-up             # start PostgreSQL (Docker Compose)
 make db-init           # create tables
 make ingest            # load market data from Yahoo Finance
 make test-integration  # tests that need the database
+
+make notebooks-run     # execute all notebooks top to bottom
+make notebooks-strip   # remove outputs before committing a notebook
 ```
 
 Work happens on feature branches → pull request → CI + Claude review →
