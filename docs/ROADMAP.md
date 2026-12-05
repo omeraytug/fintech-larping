@@ -43,13 +43,13 @@ metric decisions are final and metric changes never require re-running models.
 
 ## M4 — Evaluation framework + baselines
 
-- [ ] Forecast-origin and refit-schedule generation (daily origins,
+- [x] Forecast-origin and refit-schedule generation (daily origins,
       refits every 20 / 240 sessions — `V1_EXPERIMENT_SPEC.md` §3)
-- [ ] `load_snapshot()` read path; runs read the frozen snapshot and record
+- [x] `load_snapshot()` read path; runs read the frozen snapshot and record
       its hash (Yahoo back-adjusts history — see `EDA_FINDINGS.md` §3)
-- [ ] Expanding walk-forward splitter with leakage guard tests
-- [ ] `Forecaster` interface + resumable runner writing to `forecasts`
-- [ ] Naive, Drift, AutoARIMA (statsforecast), 9 quantiles each
+- [x] Expanding walk-forward splitter with leakage guard tests
+- [x] `Forecaster` interface + resumable runner writing to `forecasts`
+- [x] Naive, Drift, AutoARIMA (statsforecast), 9 quantiles each
 
 ## M5 — Metrics + first results report
 

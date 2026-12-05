@@ -17,6 +17,7 @@ make db-init           # create tables, seed the 5 tickers (idempotent)
 make ingest            # fetch 2016 → yesterday, validate, upsert
 make snapshot          # export 2016 → 2026-10-02 to data/snapshots/
 make db-shell          # psql into the database
+make backtest-baselines  # naive, drift, ARIMA over all origins (reads the snapshot)
 ```
 
 ## Tables
@@ -26,7 +27,8 @@ make db-shell          # psql into the database
 | `tickers` | The stock basket (seeded from `config.py`) |
 | `daily_bars` | One row per (ticker, session_date): OHLC, `adj_close`, volume, dividends, splits |
 | `ingestion_runs` | Audit log: when, what range, how many rows, status, yfinance version, error |
-| `forecasts` | Raw model forecasts (point + quantiles per horizon); filled from M4 onward |
+| `forecasts` | Raw model forecasts: median `point` + 9 `quantiles` per (model, version, input version, ticker, origin, horizon) |
+| `backtest_runs` | One row per backtest run: model, config, snapshot hash, git SHA, hardware, timing, fits, crossed quantiles |
 
 ## Ingestion rules
 

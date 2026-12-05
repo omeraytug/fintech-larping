@@ -1,5 +1,5 @@
 .PHONY: check lint format test test-integration test-all \
-	db-up db-down db-shell db-init ingest snapshot \
+	db-up db-down db-shell db-init ingest snapshot backtest-baselines \
 	notebooks-strip notebooks-run
 
 # --- Code quality -----------------------------------------------------------
@@ -47,6 +47,11 @@ ingest:
 
 snapshot:
 	uv run fintech-larper snapshot
+
+# --- Backtests (read the frozen snapshot, write to the forecasts table) -------
+
+backtest-baselines:
+	uv run fintech-larper backtest naive drift arima --input-version V1
 
 # --- Notebooks --------------------------------------------------------------
 # Notebooks are committed without outputs (clean diffs); key figures are saved

@@ -42,3 +42,13 @@ def bars(start: date = date(2024, 1, 2), end: date = date(2024, 2, 1)) -> pd.Dat
     from fintech_larper.data.ingest import normalize_history
 
     return normalize_history(raw_yfinance_history(start, end), "TEST")
+
+
+def stock_frame(
+    start: date = date(2024, 1, 2), end: date = date(2024, 7, 1), seed: int = 0
+) -> pd.DataFrame:
+    """One stock's OHLC history indexed by session_date (the model input)."""
+    from fintech_larper.data.ingest import normalize_history
+
+    df = normalize_history(raw_yfinance_history(start, end, seed=seed), "TEST")
+    return df.set_index("session_date")[["open", "high", "low", "close"]]

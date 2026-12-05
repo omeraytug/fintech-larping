@@ -48,6 +48,8 @@ make db-up             # start PostgreSQL (Docker Compose)
 make db-init           # create tables
 make ingest            # load market data from Yahoo Finance
 make test-integration  # tests that need the database
+make snapshot          # export the frozen snapshot experiments read
+make backtest-baselines  # run naive, drift, ARIMA walk-forward backtests
 
 make notebooks-run     # execute all notebooks top to bottom
 make notebooks-strip   # remove outputs before committing a notebook

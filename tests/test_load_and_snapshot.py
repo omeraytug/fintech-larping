@@ -21,3 +21,16 @@ def test_content_hash_detects_revised_values() -> None:
     revised = df.copy()
     revised.loc[3, "close"] += 0.01
     assert content_hash(df) != content_hash(revised)
+
+
+def test_load_snapshot_verifies_hash(tmp_path) -> None:
+    from fintech_larper.data.snapshot import SnapshotMismatchError, load_snapshot
+
+    df = bars()
+    path = tmp_path / "snap.parquet"
+    df.to_parquet(path, index=False)
+
+    loaded = load_snapshot(path, content_hash(df))
+    assert len(loaded) == len(df)
+    with pytest.raises(SnapshotMismatchError):
+        load_snapshot(path, "0" * 64)

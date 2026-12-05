@@ -100,3 +100,33 @@ forecasts = Table(
         "input_version IN ('V1', 'V2', 'V3')", name="ck_forecasts_input_version"
     ),
 )
+
+# One row per backtest run: everything needed to reproduce and compare it
+# (V1 experiment spec §6 and §8).
+backtest_runs = Table(
+    "backtest_runs",
+    metadata,
+    Column("id", BigInteger, primary_key=True, autoincrement=True),
+    Column("model", Text, nullable=False),
+    Column("model_version", Text, nullable=False),
+    Column("input_version", Text, nullable=False),
+    Column("config", JSONB, nullable=False),
+    Column("tickers", ARRAY(Text), nullable=False),
+    Column("snapshot_sha256", Text, nullable=False),
+    Column("git_sha", Text),
+    Column("hardware", Text),
+    Column(
+        "started_at", DateTime(timezone=True), nullable=False, server_default=func.now()
+    ),
+    Column("finished_at", DateTime(timezone=True)),
+    Column("status", Text, nullable=False),
+    Column("forecasts_written", Integer),
+    Column("crossed_quantiles", Integer),
+    Column("fits", Integer),
+    Column("wall_seconds", Double),
+    Column("error", Text),
+    CheckConstraint(
+        "status IN ('running', 'succeeded', 'failed')",
+        name="ck_backtest_runs_status",
+    ),
+)

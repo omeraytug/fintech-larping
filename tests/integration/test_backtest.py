@@ -1,0 +1,103 @@
+from datetime import date
+
+import pandas as pd
+import pytest
+from sqlalchemy import Engine, func, select
+
+from fintech_larper.data.ingest import normalize_history
+from fintech_larper.data.schema import backtest_runs, forecasts
+from fintech_larper.evaluation.runner import run_backtest
+from fintech_larper.models.baselines import ArimaForecaster, NaiveForecaster
+from tests.factories import raw_yfinance_history
+
+pytestmark = pytest.mark.integration
+
+TICKERS = ["NVDA", "XOM"]
+TRAIN_END, EVAL_END = date(2024, 3, 28), date(2024, 6, 28)
+
+
+@pytest.fixture(scope="module")
+def bars() -> pd.DataFrame:
+    frames = [
+        normalize_history(
+            raw_yfinance_history(date(2024, 1, 2), date(2024, 7, 1), seed=i), t
+        )
+        for i, t in enumerate(TICKERS)
+    ]
+    return pd.concat(frames, ignore_index=True)
+
+
+def backtest(engine: Engine, bars: pd.DataFrame, model=NaiveForecaster):
+    return run_backtest(
+        engine, model, bars, "test-sha", "V1", TICKERS, TRAIN_END, EVAL_END
+    )
+
+
+def count_forecasts(engine: Engine) -> int:
+    with engine.connect() as conn:
+        return conn.execute(select(func.count()).select_from(forecasts)).scalar_one()
+
+
+def test_backtest_writes_every_origin_and_horizon(engine: Engine, bars) -> None:
+    result = backtest(engine, bars)
+
+    # Origins: 2024-03-28 ... the session 20 before 2024-06-28.
+    per_ticker = result.forecasts_written // len(TICKERS)
+    assert per_ticker % 20 == 0
+    n_origins = per_ticker // 20
+    assert n_origins == 44
+    assert count_forecasts(engine) == result.forecasts_written
+
+    with engine.connect() as conn:
+        run = conn.execute(select(backtest_runs)).one()
+    assert run.status == "succeeded"
+    assert run.snapshot_sha256 == "test-sha"
+    assert run.config["space"] == "log"
+    assert run.forecasts_written == result.forecasts_written
+
+
+def test_backtest_resumes_without_rewriting(engine: Engine, bars) -> None:
+    first = backtest(engine, bars)
+    second = backtest(engine, bars)
+
+    assert second.forecasts_written == 0
+    assert count_forecasts(engine) == first.forecasts_written
+    with engine.connect() as conn:
+        statuses = conn.execute(select(backtest_runs.c.status)).scalars().all()
+    assert statuses == ["succeeded", "succeeded"]
+
+
+def test_naive_point_equals_close_at_origin(engine: Engine, bars) -> None:
+    backtest(engine, bars)
+    stored = pd.read_sql(
+        select(
+            forecasts.c.ticker,
+            forecasts.c.origin_date,
+            forecasts.c.point,
+            forecasts.c.quantiles,
+        ),
+        engine,
+    )
+    close = bars.assign(origin_date=bars["session_date"].dt.date)[
+        ["ticker", "origin_date", "close"]
+    ]
+    merged = stored.merge(close, on=["ticker", "origin_date"])
+    assert len(merged) == len(stored)
+    assert merged["point"].to_numpy() == pytest.approx(merged["close"].to_numpy())
+    assert set(stored["quantiles"].iloc[0]) == {
+        "0.025",
+        "0.05",
+        "0.1",
+        "0.25",
+        "0.5",
+        "0.75",
+        "0.9",
+        "0.95",
+        "0.975",
+    }
+
+
+def test_arima_refits_on_schedule(engine: Engine, bars) -> None:
+    result = backtest(engine, bars, ArimaForecaster)
+    # 44 origins per ticker, refit every 20 -> 3 fits per ticker.
+    assert result.fits == 3 * len(TICKERS)

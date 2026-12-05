@@ -6,7 +6,14 @@ import sys
 from datetime import date
 from pathlib import Path
 
-from fintech_larper.config import EVAL_END, HISTORY_START, SYMBOLS
+from fintech_larper.config import (
+    EVAL_END,
+    HISTORY_START,
+    INPUT_COLUMNS,
+    SNAPSHOT_PATH,
+    SNAPSHOT_SHA256,
+    SYMBOLS,
+)
 
 
 def _date(value: str) -> date:
@@ -46,6 +53,33 @@ def cmd_snapshot(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_backtest(args: argparse.Namespace) -> int:
+    from fintech_larper.data.db import get_engine, init_db
+    from fintech_larper.data.snapshot import content_hash, load_snapshot
+    from fintech_larper.evaluation.runner import run_backtest
+    from fintech_larper.models import MODELS
+
+    # The frozen V1 snapshot is verified against its recorded hash; any other
+    # snapshot file is accepted and its own hash is recorded with the run.
+    expected = SNAPSHOT_SHA256 if args.snapshot == SNAPSHOT_PATH else None
+    bars = load_snapshot(args.snapshot, expected)
+    sha = expected or content_hash(bars)
+
+    engine = get_engine()
+    init_db(engine)  # creates any new tables (e.g. backtest_runs)
+    for name in args.models:
+        result = run_backtest(
+            engine, MODELS[name], bars, sha, args.input_version, args.tickers
+        )
+        print(
+            f"{name} {args.input_version}: run {result.run_id}, "
+            f"{result.forecasts_written} forecasts written, {result.fits} fits, "
+            f"{result.crossed_quantiles} crossed quantile rows, "
+            f"{result.wall_seconds:.1f}s"
+        )
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="fintech-larper")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -69,6 +103,13 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--start", type=_date, default=HISTORY_START)
     p.add_argument("--end", type=_date, default=EVAL_END, help="inclusive")
     p.set_defaults(func=cmd_snapshot)
+
+    p = sub.add_parser("backtest", help="walk-forward backtest; store forecasts")
+    p.add_argument("models", nargs="+", help="model names, e.g. naive drift arima")
+    p.add_argument("--input-version", default="V1", choices=sorted(INPUT_COLUMNS))
+    p.add_argument("--tickers", nargs="+", default=list(SYMBOLS))
+    p.add_argument("--snapshot", type=Path, default=SNAPSHOT_PATH)
+    p.set_defaults(func=cmd_backtest)
 
     return parser
 
