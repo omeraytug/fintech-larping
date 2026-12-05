@@ -107,7 +107,8 @@ Detailed training and evaluation choices are deferred to the experiment-design d
 - Historical start: **2016**
 - Initial training: **2016–2021**
 - Walk-forward evaluation: **2022–October 2, 2026**
-- Step: **20 trading sessions**
+- Step: **20 trading sessions** (amended in M3: forecasts at every session,
+  refits every 20 / 240 sessions; see Decision #9 amendment)
 - Window: **expanding**
 - Forecast: **full `t+1...t+20` trajectory**
 - Primary horizons: **`t+1`, `t+5`, `t+20`**
@@ -116,45 +117,48 @@ Detailed training and evaluation choices are deferred to the experiment-design d
 
 ### Point forecasts
 
-- [ ] Choose point metrics.
-- [ ] Decide how to compare stocks with different price scales.
-- [ ] Decide reporting at `t+1`, `t+5`, and `t+20`.
-- [ ] Decide aggregation across stocks.
+- [x] Choose point metrics.
+- [x] Decide how to compare stocks with different price scales.
+- [x] Decide reporting at `t+1`, `t+5`, and `t+20`.
+- [x] Decide aggregation across stocks.
 
 ### Probabilistic forecasts
 
-- [ ] Choose probabilistic/calibration metrics.
-- [ ] Decide how interval width/sharpness is evaluated.
+- [x] Choose probabilistic/calibration metrics.
+- [x] Decide how interval width/sharpness is evaluated.
 
-**Selected metrics:** TBD
+**Selected metrics:** log-space errors; headline = relative MAE vs naive
+(geometric mean across stocks, block-bootstrap CIs).
 
 ## 11. Define the uncertainty experiment
 
-- [ ] Choose uncertainty representation.
-- [ ] Choose interval/quantile levels.
-- [ ] Decide how point-only models are handled.
-- [ ] Define coverage/calibration evaluation.
-- [ ] Define interval-width evaluation.
+- [x] Choose uncertainty representation.
+- [x] Choose interval/quantile levels.
+- [x] Decide how point-only models are handled.
+- [x] Define coverage/calibration evaluation.
+- [x] Define interval-width evaluation.
 
-**Uncertainty setup:** TBD
+**Uncertainty setup:** 9 quantiles (50/80/90/95% intervals) from every
+model, evaluated as-is; headline = relative CRPS vs naive, plus coverage,
+tail exceedance, width, and Winkler score.
 
 ## 12. Write the V1 experiment specification
 
-- [ ] Fill in final date ranges.
-- [ ] Add the selected custom model.
-- [ ] Add the final backtesting design.
-- [ ] Add point and probabilistic metrics.
-- [ ] Review for look-ahead leakage.
-- [ ] Confirm fair model comparison.
-- [ ] Commit the specification before main modeling experiments.
+- [x] Fill in final date ranges.
+- [x] Add the selected custom model.
+- [x] Add the final backtesting design.
+- [x] Add point and probabilistic metrics.
+- [x] Review for look-ahead leakage.
+- [x] Confirm fair model comparison.
+- [x] Commit the specification before main modeling experiments.
 
 ```text
 Assets: NVDA, FDS, XOM, HAE, JJSF
-Data source: Yahoo Finance / yfinance
-Date range: TBD
+Data source: Yahoo Finance / yfinance (frozen snapshot, sha256 80e8a054…)
+Date range: 2016-01-04 → 2026-10-02 (train ≤ 2021-12-31)
 
 Target: Close
-Forecast: full t+1...t+20 trajectory
+Forecast: full t+1...t+20 trajectory, 9 quantiles, median = point
 Key horizons: t+1, t+5, t+20
 
 V1 inputs: OHLC
@@ -162,12 +166,16 @@ V1 inputs: OHLC
 Baselines: Naive/random walk, Drift, ARIMA
 General foundation model: TimesFM-3 (zero-shot)
 Finance foundation model: Kronos (zero-shot + fine-tuned)
-Custom model: TBD
+Custom models: XGBoost, N-HiTS
 
-Backtesting method: TBD
-Point metrics: TBD
-Probabilistic metrics: TBD
+Backtesting method: expanding walk-forward, daily origins (1,173/stock),
+  refits every 20 (ARIMA, XGBoost) / 240 (N-HiTS, Kronos-FT) sessions
+Point metrics: relative MAE vs naive (headline), MAE/RMSE/bias in log space
+Probabilistic metrics: relative CRPS vs naive (headline), coverage,
+  tail exceedance, width, Winkler
 ```
+
+Full protocol: [`V1_EXPERIMENT_SPEC.md`](V1_EXPERIMENT_SPEC.md).
 
 ## Not deciding yet
 
@@ -203,4 +211,6 @@ Write V1 experiment specification (#12)
 Start implementation
 ```
 
-**Next task:** Choose evaluation metrics for Decision #10 (see `ROADMAP.md`, M3).
+**Pre-coding decisions complete.** Next: M4 evaluation framework and baselines (see `ROADMAP.md`).
+
+Still open (decided in their own milestones): Kronos checkpoint size, fine-tuning strategy, and V3 adaptation (#7).

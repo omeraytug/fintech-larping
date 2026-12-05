@@ -176,14 +176,60 @@ Historical regressors may only contain observations available up to that origin.
 
 The exact metrics, uncertainty evaluation, and model-selection procedure are handled in later experiment-design decisions.
 
+### Amendment (M3): daily origins, block refits
+
+**Forecasts are made at every session** (1,173 origins per stock, from
+2021-12-31 to 2026-09-03), not only every 20 sessions. Model *refitting*
+keeps a block schedule: every 20 sessions for cheap models (ARIMA, XGBoost)
+and every 240 sessions, about yearly, for expensive ones (N-HiTS, Kronos
+fine-tuning). Between refits a model keeps its weights and receives the
+newest history as context.
+
+Reason: 20-session steps give only 59 forecasts per stock and horizon, too
+few to tell models apart. Daily origins give about 20× more evaluation data
+at modest compute cost. Hyperparameters are frozen using data ≤ 2021-12-31.
+Details: `V1_EXPERIMENT_SPEC.md` §3.
+
 ## 10. Evaluation Metrics
 
-_Not decided yet._
+**Decision:** Measure errors in log space (`100·ln(forecast/actual)`, ≈ %),
+with **relative MAE vs the naive forecast** as the headline.
+
+- Per model × stock × horizon: relative MAE (headline), MAE and RMSE in log
+  space, bias, and MAE/RMSE in $ (per stock only, never aggregated).
+- Point forecast = the median of each model's predictive distribution.
+- Across stocks: geometric mean of relative MAE (equal weight per stock).
+- Reported at `t+1`, `t+5`, `t+20` and averaged over `t+1…t+20`, and per
+  calendar year.
+- Paired moving-block bootstrap over origins (block 20, 1,000 replicates)
+  for 95% intervals. A model "beats naive" only if the whole interval is
+  below 1.
+
+Reason: dollar errors aren't comparable across stocks or time (NVDA's naive
+$ error grew 13× while its % error barely moved; `EDA_FINDINGS.md` §8).
+"Does it beat the random walk?" is the central question.
 
 ## 11. Uncertainty Experiment
 
-_Not decided yet._
+**Decision:** Every model outputs **9 quantiles** (2.5, 5, 10, 25, 50, 75,
+90, 95, 97.5%), giving 50/80/90/95% central intervals. **Native uncertainty
+is evaluated as-is.** No recalibration in V1; conformal recalibration is a
+possible later experiment.
+
+- **Relative CRPS** vs naive is the headline, computed as the pinball-loss
+  approximation in log space.
+- **Calibration:** coverage per interval level, 2.5% tail exceedance on each
+  side, and a reliability diagram.
+- **Sharpness:** 80% and 95% interval width, judged together with coverage.
+- **Winkler score** at 80% and 95%.
+
+Reason: returns have heavy tails (3σ days 4–7× more often than normal), so
+tail calibration matters. How well each model's own uncertainty holds up is
+part of the research question.
 
 ## 12. V1 Experiment Specification
 
-_Not decided yet._
+**Decision:** The frozen protocol is `docs/V1_EXPERIMENT_SPEC.md`. It covers
+data and snapshot, walk-forward and refit schedule, output format, metrics,
+fair-comparison checklist, and leakage review. It is committed before main
+modeling; later changes go in its changelog with a reason.
