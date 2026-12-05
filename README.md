@@ -10,7 +10,8 @@ XOM, HAE, JJSF** — over the full `t+1 … t+20` trading-session trajectory,
 reporting primarily at `t+1`, `t+5`, and `t+20`, with prediction intervals.
 
 Models compared under one expanding-window walk-forward evaluation
-(2016–2021 initial training, 2022 → 2026-10-02 evaluation, 20-session steps):
+(2016–2021 initial training, 2022 → 2026-10-02 evaluation, a forecast from
+every session; see the [V1 experiment spec](docs/V1_EXPERIMENT_SPEC.md)):
 
 | Role | Model |
 |---|---|
@@ -30,6 +31,7 @@ model-appropriate information.
 - [Roadmap](docs/ROADMAP.md) — build milestones and progress
 - [Data pipeline](docs/DATA.md) — ingestion, validation, tables, snapshots
 - [EDA findings](docs/EDA_FINDINGS.md) — what the data looks like and what it implies
+- [V1 experiment spec](docs/V1_EXPERIMENT_SPEC.md) — the frozen evaluation protocol
 
 ## Development
 
