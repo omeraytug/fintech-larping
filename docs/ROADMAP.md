@@ -19,15 +19,15 @@ metric decisions are final and metric changes never require re-running models.
 
 ## M1 — Data layer: yfinance → validation → PostgreSQL
 
-- [ ] `docker-compose.yml` with Postgres (first use of Docker), `.env.example`
-- [ ] `make db-up` / `db-down` / `db-shell` / `db-init`
-- [ ] Config (tickers, date boundaries) as single source of truth
-- [ ] Schema: `tickers`, `daily_bars`, `ingestion_runs`, `forecasts`
-- [ ] Idempotent ingestion (upsert) + `ingestion_runs` audit rows
-- [ ] Validators (from `scripts/validate_yfinance.py`) + XNYS session-gap check
-- [ ] `load_bars()` — the only read path for ML code
-- [ ] Unit tests (validators, mocked ingestion) + Postgres integration tests in CI
-- [ ] Frozen data snapshot + checksum for reproducibility
+- [x] `docker-compose.yml` with Postgres (first use of Docker), `.env.example`
+- [x] `make db-up` / `db-down` / `db-shell` / `db-init`
+- [x] Config (tickers, date boundaries) as single source of truth
+- [x] Schema: `tickers`, `daily_bars`, `ingestion_runs`, `forecasts`
+- [x] Idempotent ingestion (upsert) + `ingestion_runs` audit rows
+- [x] Validators (from `scripts/validate_yfinance.py`) + XNYS session-gap check
+- [x] `load_bars()` — the only read path for ML code
+- [x] Unit tests (validators, mocked ingestion) + Postgres integration tests in CI
+- [x] Frozen data snapshot + checksum for reproducibility (see `DATA.md`)
 
 ## M2 — EDA (Jupyter notebooks)
 
