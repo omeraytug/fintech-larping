@@ -223,7 +223,7 @@ def test_sample_paths_are_stored_next_to_the_quantiles(
     )
 
     files = sorted(tmp_path.rglob("*.parquet"))
-    run_dir = tmp_path / "V1" / "kronos-small-v1" / f"run{result.run_id}"
+    run_dir = tmp_path / "V1" / "kronos-base-v1" / f"run{result.run_id}"
     assert files and all(run_dir in f.parents for f in files)
     samples = pd.concat(pd.read_parquet(f) for f in files)
     assert len(samples) == result.forecasts_written

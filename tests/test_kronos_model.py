@@ -1,4 +1,4 @@
-"""The real Kronos-small checkpoint (`make test-kronos`).
+"""The real Kronos-base checkpoint (`make test-kronos`).
 
 Needs the kronos group and the pinned checkpoints (`make kronos-download`).
 Runs on the GPU if there is one, else (slowly) on the CPU. Not part of

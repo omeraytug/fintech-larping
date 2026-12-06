@@ -84,8 +84,9 @@ metric decisions are final and metric changes never require re-running models.
 - [x] Sample-based models in the runner: empirical quantiles, sampled paths stored as Parquet and in MLflow
 - [x] Resumable long runs: forecasts stored every 50 origins; interrupted runs are marked failed
 - [x] `report --origins-from` for the clean period after a pretraining cutoff (`make report-v1-clean`)
-- [x] Spec: Kronos-small configuration (chosen from a synthetic-data cost benchmark), sample rule, pretraining record (committed before the run)
-- [ ] Backtest (~15 h) and results: `KRONOS_RESULTS.md`
+- [x] Spec: Kronos zero-shot configuration, sample rule, pretraining record (committed before the run)
+- [x] Spec amendment after the first run failed: authors' daily lookback (40 bars) instead of the 512 capacity limit, Kronos-base instead of small
+- [ ] Backtest (~5 h) and results: `KRONOS_RESULTS.md`, including the spec §5.4 pull-toward-the-mean diagnostic for every model
 
 ## M9 — Kronos fine-tuned (leakage-safe)
 

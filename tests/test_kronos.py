@@ -14,7 +14,7 @@ from fintech_larper.evaluation.runner import generate_forecasts, run_config
 from fintech_larper.evaluation.walk_forward import forecast_origins
 from fintech_larper.models import MODELS
 from fintech_larper.models.kronos import (
-    MAX_CONTEXT,
+    CONTEXT,
     N_SAMPLES,
     KronosForecaster,
     check_vendored,
@@ -44,11 +44,11 @@ class FakeBackend:
 
 @pytest.fixture(scope="module")
 def long_frame() -> pd.DataFrame:
-    return stock_frame(date(2021, 1, 4), date(2024, 7, 1))  # > 512 sessions
+    return stock_frame(date(2021, 1, 4), date(2024, 7, 1))  # > 512 sessions (capacity)
 
 
 def test_registered_as_a_frozen_sample_model() -> None:
-    assert MODELS["kronos-small"] is KronosForecaster
+    assert MODELS["kronos-base"] is KronosForecaster
     assert KronosForecaster.refit_every is None
     assert KronosForecaster.output == "samples"
 
@@ -66,19 +66,19 @@ def test_importing_the_models_does_not_need_torch() -> None:
     subprocess.run([sys.executable, "-c", code], check=True)
 
 
-def test_context_is_the_last_512_bars_with_all_columns(long_frame) -> None:
+def test_context_is_the_last_40_bars_with_all_columns(long_frame) -> None:
     backend = FakeBackend()
     paths = KronosForecaster(backend).predict(long_frame, H)
 
     ((context, dates, n, _),) = backend.calls
-    assert len(long_frame) > MAX_CONTEXT
-    pd.testing.assert_frame_equal(context, long_frame.iloc[-MAX_CONTEXT:])
+    assert CONTEXT == 40  # the paper's daily lookback (spec §3)
+    pd.testing.assert_frame_equal(context, long_frame.iloc[-CONTEXT:])
     assert list(context.columns) == ["open", "high", "low", "close"]
     assert n == N_SAMPLES and paths.shape == (N_SAMPLES, H)
 
 
 def test_short_history_is_used_whole() -> None:
-    frame = stock_frame()  # ~125 sessions
+    frame = stock_frame().iloc[: CONTEXT - 10]
     backend = FakeBackend()
     KronosForecaster(backend).predict(frame, H)
     assert len(backend.calls[0][0]) == len(frame)
@@ -96,19 +96,20 @@ def test_future_dates_are_the_next_exchange_sessions(long_frame) -> None:
 
 
 def test_seed_depends_on_the_context_only(long_frame) -> None:
-    a = long_frame.iloc[-MAX_CONTEXT:]
+    a = long_frame.iloc[-CONTEXT:]
     assert context_seed(a) == context_seed(a.copy())
-    assert context_seed(a) != context_seed(long_frame.iloc[-MAX_CONTEXT - 1 : -1])
+    assert context_seed(a) != context_seed(long_frame.iloc[-CONTEXT - 1 : -1])
     other_stock = a.assign(close=a["close"] * 1.0001)
     assert context_seed(a) != context_seed(other_stock)
 
 
 def test_config_records_the_fixed_settings() -> None:
     config = run_config(KronosForecaster(FakeBackend()))
-    assert config["checkpoint"] == "NeoQuasar/Kronos-small"
+    assert config["checkpoint"] == "NeoQuasar/Kronos-base"
     assert config["revision"] and config["tokenizer_revision"]
     assert config["sampling"] == {"T": 1.0, "top_k": 0, "top_p": 1.0}
-    assert config["max_context"] == 512 and config["n_samples"] == N_SAMPLES
+    assert config["context"] == 40 and config["max_context"] == 512
+    assert config["n_samples"] == N_SAMPLES
     assert config["output"] == "samples" and "linear" in config["sample_quantiles"]
 
 

@@ -1,24 +1,27 @@
-"""Kronos-small, zero-shot (V1 spec §3, §4, §7).
+"""Kronos-base, zero-shot (V1 spec §3, §4, §7).
 
 Kronos is a foundation model for candlestick (OHLCV) data. Its tokenizer
 turns each z-scored bar into discrete tokens, and an autoregressive
 transformer samples future bars token by token. Nothing is trained here.
 
-At every origin the model gets the most recent `MAX_CONTEXT` bars up to the
-origin, as raw OHLC prices (V1; V2 adds volume), plus the calendar dates of
-those bars and of the next 20 sessions. It returns `N_SAMPLES` sampled close
-paths. The runner turns them into the 9 V1 quantiles with the spec §4 sample
-rule and stores the paths.
+At every origin the model gets the last `CONTEXT` bars up to the origin, as
+raw OHLC prices (V1; V2 adds volume), plus the calendar dates of those bars
+and of the next 20 sessions. It returns `N_SAMPLES` sampled close paths. The
+runner turns them into the 9 V1 quantiles with the spec §4 sample rule and
+stores the paths.
 
-The configuration was fixed before any run (spec §3):
-* Kronos-small rather than Kronos-base: without a KV cache, sampling 200
-  paths over a 512-bar context costs ~15 h per backtest for small and ~49 h
-  for base on the RTX 4080 SUPER (synthetic-data benchmark), and the paper
-  shows base adding only ~1-3% over small on its forecasting tasks;
+The configuration is fixed in spec §3 (amended once, see its changelog):
+* Kronos-base, the largest released checkpoint;
+* a 40-bar context, the daily lookback of the paper's forecasting
+  evaluation. Longer daily contexts (256-512 bars) make Kronos pull prices
+  toward the context mean, e.g. NVDA's 20-day median at half the last
+  close, so the documented maximum of 512 is only a capacity limit. In our
+  tests the pull acted in z-score space, so its price size grew with the
+  context's price range: 40 bars shrink it but do not remove it (measured
+  by spec §5.4);
 * sampling from the model's own distribution: temperature 1, no top-k or
   top-p truncation (the paper's forecasting settings, T = 0.6 and top-p
-  0.9, sharpen and truncate it and were tuned for a point metric);
-* the full 512-bar context instead of the paper's 40-bar daily lookback.
+  0.9, sharpen and truncate it and were tuned for a point metric).
 
 The official predictor averages its samples into one path, so each sample
 is drawn as its own batch row (`sample_count=1`) to keep the paths.
@@ -59,12 +62,13 @@ VENDORED_SHA256 = {
 }
 
 # Hugging Face commits, pinned so the weights cannot change under a run.
-CHECKPOINT = "NeoQuasar/Kronos-small"
-REVISION = "901c26c1332695a2a8f243eb2f37243a37bea320"
+CHECKPOINT = "NeoQuasar/Kronos-base"
+REVISION = "2b554741eca47781b64468546e77fef3e85130e6"
 TOKENIZER = "NeoQuasar/Kronos-Tokenizer-base"
 TOKENIZER_REVISION = "0e0117387f39004a9016484a186a908917e22426"
 
-MAX_CONTEXT = 512  # documented maximum for Kronos-small
+CONTEXT = 40  # bars per forecast: the paper's daily lookback (Table 8)
+MAX_CONTEXT = 512  # the model's capacity limit, passed to the predictor
 CLIP = 5.0  # the predictor's default clip of z-scored inputs
 N_SAMPLES = 200  # sampled paths per origin (spec §3)
 SAMPLING: dict[str, Any] = {"T": 1.0, "top_k": 0, "top_p": 1.0}
@@ -177,9 +181,9 @@ def context_seed(context: pd.DataFrame) -> int:
 
 
 class KronosForecaster(Forecaster):
-    """Kronos-small zero-shot on OHLC bars (V1 spec §3)."""
+    """Kronos-base zero-shot on OHLC bars (V1 spec §3)."""
 
-    name = "kronos-small"
+    name = "kronos-base"
     version = "1"
     refit_every = None  # frozen: `fit` only loads the weights
     output = "samples"
@@ -197,6 +201,7 @@ class KronosForecaster(Forecaster):
             "tokenizer_revision": TOKENIZER_REVISION,
             "inputs": "all columns of the input version (V1: open/high/low/close)",
             "space": "price (z-scored per context by the predictor)",
+            "context": CONTEXT,
             "max_context": MAX_CONTEXT,
             "clip": CLIP,
             "n_samples": N_SAMPLES,
@@ -218,7 +223,7 @@ class KronosForecaster(Forecaster):
         self._model()
 
     def predict(self, history: pd.DataFrame, horizon: int) -> np.ndarray:
-        context = history.iloc[-MAX_CONTEXT:]
+        context = history.iloc[-CONTEXT:]
         dates = next_sessions(context.index[-1], horizon)
         paths = self._model().sample(context, dates, N_SAMPLES, context_seed(context))
         paths = np.asarray(paths, dtype=float)

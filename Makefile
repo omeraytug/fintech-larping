@@ -39,7 +39,7 @@ test-mlflow:
 test-timesfm:
 	$(TIMESFM) pytest -m timesfm
 
-# The real Kronos-small checkpoint (GPU if available); not run in CI.
+# The real Kronos-base checkpoint (GPU if available); not run in CI.
 test-kronos:
 	$(KRONOS) pytest -m kronos
 
@@ -98,19 +98,19 @@ timesfm-download:
 backtest-timesfm: timesfm-download
 	$(TIMESFM) fintech-larper backtest timesfm3 --input-version V1
 
-# --- Kronos-small zero-shot (M8; needs `uv sync --group kronos`) -------------
+# --- Kronos-base zero-shot (M8; needs `uv sync --group kronos`) --------------
 
 kronos-download:
 	$(KRONOS) python -c "from fintech_larper.models.kronos import download_checkpoints as d; print(*d(), sep='\n')"
 
-# ~15 h on the RTX 4080 SUPER. Stored every 50 origins: if interrupted, run it
+# ~5 h on the RTX 4080 SUPER. Stored every 50 origins: if interrupted, run it
 # again and it resumes.
 backtest-kronos: kronos-download
-	$(KRONOS) fintech-larper backtest kronos-small --input-version V1
+	$(KRONOS) fintech-larper backtest kronos-base --input-version V1
 
 # --- Reports over every V1 model (read stored forecasts; no torch needed) -----
 
-V1_MODELS := drift arima timesfm3 kronos-small
+V1_MODELS := drift arima timesfm3 kronos-base
 
 report-v1:
 	uv run fintech-larper report $(V1_MODELS) --input-version V1

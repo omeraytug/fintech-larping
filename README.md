@@ -60,9 +60,9 @@ make test-mlflow         # tests against the running MLflow server
 # GPU models (Linux + NVIDIA GPU; optional dependency groups, not in CI)
 uv sync --group timesfm --group kronos  # torch, TimesFM-3, Kronos (a plain `uv sync` removes them)
 make test-timesfm        # tests against the real TimesFM-3 checkpoint
-make test-kronos         # tests against the real Kronos-small checkpoint
+make test-kronos         # tests against the real Kronos-base checkpoint
 make backtest-timesfm    # TimesFM-3 zero-shot backtest (~14 min on an RTX 4080 SUPER)
-make backtest-kronos     # Kronos-small zero-shot backtest (~15 h; resumable)
+make backtest-kronos     # Kronos-base zero-shot backtest (~5 h; resumable)
 make report-v1           # every V1 model next to the baselines, with cost
 make report-v1-clean     # the same, only origins after Kronos's pretraining cutoff
 
