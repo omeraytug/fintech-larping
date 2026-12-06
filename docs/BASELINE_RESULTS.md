@@ -16,6 +16,15 @@ The figures come from `notebooks/03_baseline_results.ipynb`.
 **Setup:**
 - 5 stocks, 1,173 daily origins each (2021-12-31 → 2026-09-03), horizons 1–20.
 - Snapshot sha256 `80e8a054…01b4e3`.
+- Numbers are from the canonical machine (§6): Pop!_OS 22.04, Intel Core i7-14700KF, 32 GB RAM, Python 3.13.9, code at `9193d94`.
+
+**Cost** (wall-clock time of one complete backtest, 117,300 forecasts, on the CPU):
+
+| model | fits | wall time |
+|---|---|---|
+| naive | 5 | 12.5 s |
+| drift | 5 | 12.4 s |
+| arima | 295 | 99.2 s |
 
 **How to read the numbers:**
 - Errors are `100·ln(forecast / actual)` (≈ %).
@@ -29,14 +38,14 @@ Relative MAE (geometric mean of the 5 stocks):
 | model | h1 | h5 | h20 | h1–20 |
 |---|---|---|---|---|
 | drift | 0.999 [0.998, 1.000] | 0.998 [0.993, 1.003] | 0.998 [0.980, 1.014] | 0.998 [0.987, 1.008] |
-| arima | **1.009 [1.005, 1.014]** | 0.999 [0.994, 1.004] | 1.000 [0.984, 1.015] | 1.000 [0.989, 1.009] |
+| arima | **1.009 [1.004, 1.013]** | 1.000 [0.994, 1.004] | 0.999 [0.983, 1.015] | 1.000 [0.989, 1.009] |
 
 Relative CRPS:
 
 | model | h1 | h5 | h20 | h1–20 |
 |---|---|---|---|---|
 | drift | 1.000 [0.999, 1.001] | 1.001 [0.996, 1.005] | 0.999 [0.985, 1.013] | 1.000 [0.991, 1.009] |
-| arima | **1.007 [1.003, 1.011]** | 1.002 [0.995, 1.008] | 1.004 [0.987, 1.021] | 1.004 [0.991, 1.014] |
+| arima | **1.007 [1.003, 1.011]** | 1.002 [0.995, 1.008] | 1.003 [0.986, 1.020] | 1.004 [0.991, 1.014] |
 
 - **No interval lies entirely below 1.** Neither drift nor ARIMA beats naive at any horizon. This is the expected result for daily stock prices, and it is the sanity check from the plan: a model that "wins big" later is suspect until leakage is ruled out.
 - **ARIMA is significantly worse at h = 1**, by about 0.9% MAE.
@@ -54,7 +63,7 @@ Mean across stocks, in log %:
 |---|---|---|---|---|
 | naive | 1.57 | 3.73 | 7.45 | −0.89 |
 | drift | 1.57 | 3.72 | 7.40 | +0.40 |
-| arima | 1.58 | 3.73 | 7.42 | +0.06 |
+| arima | 1.58 | 3.73 | 7.42 | +0.07 |
 
 - A typical 1-day miss is about 1.6% and a 20-day miss about 7.4%.
 - Naive's negative bias means it under-forecasts. 2022–2026 was mostly an up market for this basket, and naive assumes no change.
@@ -79,7 +88,7 @@ Coverage, mean of 5 stocks, all horizons (nominal values in brackets):
   - These are sharp drops after earnings that a normal distribution does not anticipate.
   - XOM goes the other way: its 95% intervals are too wide (0.97), because its 2016–2021 volatility included the 2020 oil crash.
 - **ARIMA's intervals are narrower but less well calibrated.** Its 95% coverage is 0.93, and its Winkler score is slightly worse than naive's. The narrowness is not justified.
-- **Interval width grows like √h.** The 95% width goes from about 6–12% at h1 to 27–55% at h20, and NVDA has the widest.
+- **Interval width grows like √h.** The 95% width goes from about 6–12% at h1 to 29–55% at h20, and NVDA has the widest.
 
 ![95% width by horizon](figures/03_width95_by_horizon.png)
 ![Fan charts](figures/03_fan_charts.png)
@@ -97,3 +106,12 @@ Coverage, mean of 5 stocks, all horizons (nominal values in brackets):
 - **The bar is the random walk.** A model needs a relative MAE or CRPS interval entirely below 1 to count as beating it.
 - **There is room on uncertainty, even with no point skill.** Heavier tails, and volatility that adapts to recent conditions (the clustering seen in EDA §4), could improve CRPS, tail exceedance and Winkler scores while relative MAE stays at about 1. The quantile models (TimesFM, Kronos, XGBoost, N-HiTS) can learn this; the Gaussian baselines cannot.
 - **Watch h = 1 on mean-reverting stocks.** ARIMA shows that fitting in-sample autocorrelation is a trap there.
+
+## 6. Reproducibility across machines
+
+These baselines were first run on an M4 MacBook Air (M5) and re-run from the same snapshot and code on the Linux PC that runs the GPU models from M7 on. **The Linux PC is the canonical machine:** every model, baselines included, is run and timed there, so costs are comparable (spec §6). The numbers above are from that machine.
+
+- **Naive and drift are identical** on both machines, down to the last printed digit.
+- **ARIMA differs on one stock, HAE, in the third decimal** (per-stock relative MAE). This shifts some aggregate ARIMA figures by 0.001 (e.g. the h1 interval moved from [1.005, 1.014] to [1.004, 1.013]).
+- **Why:** AutoARIMA selects its orders by comparing information criteria across candidate models. When two candidates score almost the same, floating-point differences between platforms (CPU architecture, BLAS library) can tip the choice, and a different order gives slightly different forecasts.
+- **No conclusion changes.** Forecasts are therefore reproducible bit-for-bit only on the same platform. Results from different machines should not be mixed in one comparison.
