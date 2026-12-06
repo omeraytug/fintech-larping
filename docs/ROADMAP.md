@@ -70,6 +70,13 @@ metric decisions are final and metric changes never require re-running models.
 
 ## M7 — TimesFM-3 zero-shot
 
+- [x] Baselines re-run on the canonical Linux GPU machine; cross-machine note in `BASELINE_RESULTS.md`
+- [x] Spec: zero-shot configuration rule, a mapping rule for models with non-standard quantile levels, TimesFM-3 pretraining record (committed before the run)
+- [x] Optional `torch` / `timesfm` dependency groups; the Mac and CI run without them
+- [x] `TimesFM3Forecaster`: pinned checkpoint, log close, full context, native deciles stored next to the 9 mapped levels
+- [x] GPU hardware in the run record; cost table in the report (`make report-v1`)
+- [x] Results and leakage review: `TIMESFM3_RESULTS.md` (no point skill; small h1 CRPS edge from volatility adaptation)
+
 ## M8 — Kronos zero-shot
 
 ## M9 — Kronos fine-tuned (leakage-safe)

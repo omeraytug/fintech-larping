@@ -33,6 +33,7 @@ model-appropriate information.
 - [EDA findings](docs/EDA_FINDINGS.md) — what the data looks like and what it implies
 - [V1 experiment spec](docs/V1_EXPERIMENT_SPEC.md) — the frozen evaluation protocol
 - [Baseline results](docs/BASELINE_RESULTS.md) — naive, drift, ARIMA: the bar to beat
+- [TimesFM-3 results](docs/TIMESFM3_RESULTS.md) — zero-shot foundation model vs the baselines
 - [Experiment tracking](docs/TRACKING.md) — MLflow server, what each run logs
 
 ## Development
