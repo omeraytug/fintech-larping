@@ -1,0 +1,273 @@
+"""Results report: stored forecasts + snapshot actuals -> metric tables.
+
+Forecasts come from the `forecasts` table; actual closes come from the
+frozen snapshot, the same data the models were run on. Nothing is refit
+here, so changing a metric never means re-running a model.
+"""
+
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+from sqlalchemy import Engine, and_, or_, select
+
+from fintech_larper.config import QUANTILES, SYMBOLS
+from fintech_larper.data.schema import forecasts
+from fintech_larper.evaluation.bootstrap import (
+    ALL_TICKERS,
+    BLOCK,
+    REPLICATES,
+    relative_skill,
+)
+from fintech_larper.evaluation.metrics import (
+    ALL_HORIZONS,
+    QUANTILE_COLUMNS,
+    score,
+    summarize,
+)
+
+REPORT_HORIZONS = (1, 5, 20, ALL_HORIZONS)  # spec §5.3
+
+
+# --- Loading -----------------------------------------------------------------
+
+
+def load_forecasts(
+    engine: Engine,
+    models: Mapping[str, str],
+    input_version: str,
+    tickers: Sequence[str] = SYMBOLS,
+) -> pd.DataFrame:
+    """Stored forecasts for `models` ({name: model_version}), one row per
+    (model, ticker, origin, horizon), with the quantiles as `q0.025` … columns.
+    """
+    quantile_cols = [
+        forecasts.c.quantiles[f"{q:g}"].as_float().label(col)
+        for q, col in zip(QUANTILES, QUANTILE_COLUMNS, strict=True)
+    ]
+    query = select(
+        forecasts.c.model,
+        forecasts.c.ticker,
+        forecasts.c.origin_date,
+        forecasts.c.horizon,
+        forecasts.c.target_date,
+        forecasts.c.point,
+        *quantile_cols,
+    ).where(
+        forecasts.c.input_version == input_version,
+        forecasts.c.ticker.in_(list(tickers)),
+        or_(
+            *(
+                and_(forecasts.c.model == name, forecasts.c.model_version == version)
+                for name, version in models.items()
+            )
+        ),
+    )
+    df = pd.read_sql(query, engine)
+    for col in ("origin_date", "target_date"):
+        df[col] = pd.to_datetime(df[col])
+    df["horizon"] = df["horizon"].astype(int)
+    missing = set(models) - set(df["model"])
+    if missing:
+        raise ValueError(
+            f"no stored {input_version} forecasts for {sorted(missing)}; "
+            "run `fintech-larper backtest` first"
+        )
+    return df
+
+
+def attach_actuals(fc: pd.DataFrame, bars: pd.DataFrame) -> pd.DataFrame:
+    """Add `origin_close` (P_t) and `actual` (close at the target date)."""
+    close = bars[["ticker", "session_date", "close"]]
+    out = fc.merge(
+        close.rename(columns={"session_date": "origin_date", "close": "origin_close"}),
+        on=["ticker", "origin_date"],
+        how="left",
+    ).merge(
+        close.rename(columns={"session_date": "target_date", "close": "actual"}),
+        on=["ticker", "target_date"],
+        how="left",
+    )
+    unmatched = out[["origin_close", "actual"]].isna().any(axis=1)
+    if unmatched.any():
+        raise ValueError(
+            f"{int(unmatched.sum())} forecasts have no matching close in the "
+            "bars (wrong snapshot?)"
+        )
+    return out
+
+
+# --- Building ----------------------------------------------------------------
+
+
+@dataclass
+class Report:
+    input_version: str
+    baseline: str
+    models: list[str]  # display order
+    summary: pd.DataFrame  # summarize(): model × ticker × horizon
+    skill: pd.DataFrame  # relative MAE / CRPS with bootstrap CIs
+    by_year: pd.DataFrame  # relative MAE / CRPS per target year
+
+
+def relative_by_year(scored: pd.DataFrame, metric: str, baseline: str) -> pd.DataFrame:
+    """Geometric-mean (across stocks) relative `metric` per target-date year,
+    averaged over all horizons. Point estimates only."""
+    year = scored["target_date"].dt.year.rename("year")
+    means = scored.groupby([year, "ticker", "model"])[metric].mean().unstack("model")
+    rel = means.div(means[baseline], axis=0)
+    return np.exp(np.log(rel).groupby(level="year").mean())
+
+
+def build_report(
+    df: pd.DataFrame,
+    input_version: str,
+    baseline: str = "naive",
+    models: Sequence[str] | None = None,
+    reps: int = REPLICATES,
+    block: int = BLOCK,
+    seed: int = 0,
+) -> Report:
+    """Score forecasts joined with actuals (see `attach_actuals`)."""
+    models = list(models or sorted(df["model"].unique()))
+    if baseline not in models:
+        raise ValueError(f"baseline {baseline!r} must be one of the models")
+    scored = score(df)
+    skill = pd.concat(
+        [
+            relative_skill(scored, col, baseline, block, reps, seed).assign(metric=name)
+            for name, col in (("mae", "abs_err"), ("crps", "crps"))
+        ],
+        ignore_index=True,
+    )
+    by_year = pd.concat(
+        {
+            name: relative_by_year(scored, col, baseline)
+            for name, col in (("mae", "abs_err"), ("crps", "crps"))
+        },
+        names=["metric"],
+    )
+    return Report(input_version, baseline, models, summarize(scored), skill, by_year)
+
+
+# --- Formatting --------------------------------------------------------------
+
+
+def horizon_label(h: int) -> str:
+    return "h1-20" if h == ALL_HORIZONS else f"h{h}"
+
+
+def _skill_table(report: Report, metric: str, ticker: str = ALL_TICKERS):
+    rows = report.skill[
+        (report.skill["metric"] == metric)
+        & (report.skill["ticker"] == ticker)
+        & (report.skill["model"] != report.baseline)
+        & report.skill["horizon"].isin(REPORT_HORIZONS)
+    ]
+
+    def cell(r: pd.Series) -> str:
+        mark = " *" if r.hi < 1 else "  "
+        return f"{r.estimate:.3f} [{r.lo:.3f}, {r.hi:.3f}]{mark}"
+
+    table = rows.assign(cell=rows.apply(cell, axis=1)).pivot(
+        index="model", columns="horizon", values="cell"
+    )
+    order = [m for m in report.models if m in table.index]
+    table = table.loc[order, list(REPORT_HORIZONS)]
+    table.columns = [horizon_label(h) for h in table.columns]
+    return table
+
+
+def per_stock_skill(report: Report, metric: str) -> pd.DataFrame:
+    rows = report.skill[
+        (report.skill["metric"] == metric)
+        & (report.skill["model"] != report.baseline)
+        & report.skill["horizon"].isin(REPORT_HORIZONS)
+    ]
+    table = rows.pivot(index=["model", "ticker"], columns="horizon", values="estimate")
+    models = [m for m in report.models if m in table.index.get_level_values(0)]
+    table = table.loc[models, list(REPORT_HORIZONS)]
+    table.columns = [horizon_label(h) for h in table.columns]
+    return table
+
+
+def across_stocks(report: Report) -> pd.DataFrame:
+    """Log-space metrics averaged over stocks (equal weight). $ metrics are
+    excluded: they are never aggregated across stocks (spec §5.1)."""
+    cols = [
+        "mae",
+        "rmse",
+        "bias",
+        "crps",
+        "cover_50",
+        "cover_80",
+        "cover_90",
+        "cover_95",
+        "below_lo95",
+        "above_hi95",
+        "width_80",
+        "width_95",
+        "winkler_80",
+        "winkler_95",
+    ]
+    s = report.summary.reset_index()
+    s = s[s["horizon"].isin(REPORT_HORIZONS)]
+    table = s.groupby(["model", "horizon"])[cols].mean()
+    order = [
+        (m, h) for m in report.models for h in REPORT_HORIZONS if (m, h) in table.index
+    ]
+    table = table.loc[order]
+    table.index = pd.MultiIndex.from_tuples(
+        [(m, horizon_label(h)) for m, h in table.index], names=["model", "horizon"]
+    )
+    return table
+
+
+def format_report(report: Report) -> str:
+    fmt = {"float_format": "{:.3f}".format}
+    acc = across_stocks(report)
+    point = acc[["mae", "rmse", "bias", "crps"]]
+    calib = acc.drop(columns=["mae", "rmse", "bias", "crps"]).rename(
+        columns=lambda c: c.replace("cover_", "cov").replace("winkler_", "wink")
+    )
+    year = report.by_year[[m for m in report.models if m != report.baseline]]
+
+    sections = [
+        f"V1 results · input {report.input_version} · baseline {report.baseline}",
+        "Errors are 100·ln(forecast/actual) (≈ %). Relative = model / "
+        f"{report.baseline}; < 1 is better. [95% block-bootstrap interval]; "
+        "* = beats the baseline (upper end < 1).",
+        "== Relative MAE (geometric mean across stocks) ==",
+        _skill_table(report, "mae").to_string(),
+        "== Relative CRPS (geometric mean across stocks) ==",
+        _skill_table(report, "crps").to_string(),
+        "== Relative MAE per stock ==",
+        per_stock_skill(report, "mae").to_string(**fmt),
+        "== Point accuracy, log % (mean across stocks) ==",
+        point.to_string(**fmt),
+        "== Calibration and sharpness (mean across stocks; nominal coverage "
+        "0.50/0.80/0.90/0.95, tails 0.025 each) ==",
+        calib.to_string(**fmt),
+        "== Relative MAE / CRPS by target year (all horizons) ==",
+        year.to_string(**fmt),
+    ]
+    return "\n\n".join(sections) + "\n"
+
+
+def save_report(report: Report, out_dir: Path) -> list[Path]:
+    """Write the full tables as CSV plus the formatted text report."""
+    out_dir.mkdir(parents=True, exist_ok=True)
+    paths = {
+        "summary.csv": lambda p: report.summary.to_csv(p),
+        "relative_skill.csv": lambda p: report.skill.to_csv(p, index=False),
+        "by_year.csv": lambda p: report.by_year.to_csv(p),
+        "report.txt": lambda p: p.write_text(format_report(report)),
+    }
+    written = []
+    for name, write in paths.items():
+        path = out_dir / name
+        write(path)
+        written.append(path)
+    return written

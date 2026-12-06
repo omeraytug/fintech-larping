@@ -80,6 +80,46 @@ def cmd_backtest(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_report(args: argparse.Namespace) -> int:
+    from fintech_larper.data.db import get_engine
+    from fintech_larper.data.snapshot import load_snapshot
+    from fintech_larper.evaluation.report import (
+        attach_actuals,
+        build_report,
+        format_report,
+        load_forecasts,
+        save_report,
+    )
+    from fintech_larper.models import MODELS
+
+    names = list(dict.fromkeys([args.baseline, *args.models]))  # baseline first
+    unknown = [n for n in names if n not in MODELS]
+    if unknown:
+        print(f"unknown models: {unknown}; known: {sorted(MODELS)}", file=sys.stderr)
+        return 2
+
+    expected = SNAPSHOT_SHA256 if args.snapshot == SNAPSHOT_PATH else None
+    bars = load_snapshot(args.snapshot, expected)
+    fc = load_forecasts(
+        get_engine(),
+        {n: MODELS[n].version for n in names},
+        args.input_version,
+        args.tickers,
+    )
+    report = build_report(
+        attach_actuals(fc, bars),
+        args.input_version,
+        baseline=args.baseline,
+        models=names,
+        reps=args.reps,
+        seed=args.seed,
+    )
+    print(format_report(report))
+    for path in save_report(report, args.out_dir / args.input_version):
+        print(f"wrote {path}")
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="fintech-larper")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -110,6 +150,17 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--tickers", nargs="+", default=list(SYMBOLS))
     p.add_argument("--snapshot", type=Path, default=SNAPSHOT_PATH)
     p.set_defaults(func=cmd_backtest)
+
+    p = sub.add_parser("report", help="score stored forecasts; print and save")
+    p.add_argument("models", nargs="+", help="model names, e.g. drift arima")
+    p.add_argument("--baseline", default="naive")
+    p.add_argument("--input-version", default="V1", choices=sorted(INPUT_COLUMNS))
+    p.add_argument("--tickers", nargs="+", default=list(SYMBOLS))
+    p.add_argument("--snapshot", type=Path, default=SNAPSHOT_PATH)
+    p.add_argument("--reps", type=int, default=1000, help="bootstrap replicates")
+    p.add_argument("--seed", type=int, default=0)
+    p.add_argument("--out-dir", type=Path, default=Path("data/reports"))
+    p.set_defaults(func=cmd_report)
 
     return parser
 
