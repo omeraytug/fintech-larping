@@ -78,8 +78,11 @@ A model refit at origin `r` trains only on rows with `session_date ≤ r`.
   data:
   - The pinned checkpoint, with the inference settings the authors use in
     their own published evaluation.
-  - Context: all history up to the origin. It is cut to the most recent
-    rows only where it exceeds the model's documented maximum context.
+  - Context: the lookback the authors use for daily data in their own
+    published forecasting evaluation. Where they publish none, all history
+    up to the origin, cut to the most recent rows only where it exceeds the
+    model's documented maximum context. A documented maximum is a capacity
+    limit, not a recommended setting.
   - The input representation chosen on modeling grounds and stated before
     the run.
   - Any input or library setting that deviates from the authors' defaults
@@ -93,8 +96,12 @@ A model refit at origin `r` trains only on rows with `session_date ≤ r`.
     price rise ($0.81 → $233.95 over the snapshot). Open/high/low as covariates would add mostly the intraday
     range; that variant is left for a separately named model, declared
     before it is run.
-  - Context: the full expanding history, 1,511 → 2,683 sessions. This is
-    below the model's 15,360 maximum, so nothing is cut.
+  - Context: the full expanding history, 1,511 → 2,683 sessions. The
+    authors' benchmark runners pass all available history and cut only
+    above the model's 15,360 maximum (GIFT-Eval `evaluate_all_gift.py` and
+    the fev-bench notebook in `google-research/timesfm` at commit
+    `918df02c`); they publish no daily lookback. Our history is below the
+    maximum, so nothing is cut.
   - Settings from the authors' benchmark evaluator: symmetric averaging on
     (the series and its negation are forecast and averaged), no
     z-normalisation.
@@ -103,26 +110,29 @@ A model refit at origin `r` trains only on rows with `session_date ≤ r`.
       NVDA's split-adjusted 2016 close is below $1.
     - **The library's quantile sorting is off.** The runner sorts the
       quantiles and counts crossings, as for every other model.
-- **Kronos zero-shot (V1), fixed 2026-12-06 before any run on real data:**
+- **Kronos zero-shot (V1), fixed 2026-12-06; amended the same day after the
+  first configuration failed at run time (changelog, "M8 amendment"):**
   - Code: the authors' inference code, vendored unmodified at commit
     `67b630e6` (Kronos is not a package). Checkpoint
-    `NeoQuasar/Kronos-small` at revision `901c26c1`, tokenizer
+    `NeoQuasar/Kronos-base` at revision `2b554741`, tokenizer
     `NeoQuasar/Kronos-Tokenizer-base` at revision `0e011738`.
-  - **Kronos-small, not Kronos-base.** Kronos has no KV cache, so every
-    sampling step reruns the whole context for every path. Benchmarked on
-    synthetic data on the RTX 4080 SUPER, a full backtest with this
-    configuration takes ~15 h for small and ~49 h for base, and the
-    fine-tuned model (M9) costs the same again. The paper shows base adding
-    little over small: average price-forecasting IC 0.0431 vs 0.0435
-    (Table 14), investment information ratio 1.42 vs 1.52 (Table 10). M9
-    fine-tunes the same checkpoint.
+  - **Kronos-base**, the largest released checkpoint (102.3M parameters;
+    Kronos-large is not public). Kronos has no KV cache, so every sampling
+    step reruns the whole context for every path; at the 40-session
+    context below, a full backtest takes ~5 h on the RTX 4080 SUPER
+    (synthetic-data benchmark). M9 fine-tunes the same checkpoint.
   - Input: **open/high/low/close as raw prices**, the V1 information set.
     Volume and amount are zero-filled, the official path for data without
     volume; the paper evaluates crypto and forex this way. The predictor
     z-scores each column over the context and clips at ±5, so the
     split-adjustment factor cancels out (§7).
-  - Context: the **last 512 sessions** (the documented maximum), by the rule
-    above.
+  - Context: the **last 40 sessions**, the daily lookback of the paper's
+    price-forecasting evaluation (Table 8), by the rule above. The
+    authors use other daily lookbacks for other purposes: 90 in the
+    investment simulation and the fine-tuning config, 400 in a demo script
+    (`examples/prediction_cn_markets_day.py`). Neither is a forecasting
+    evaluation, so neither applies. The paper's daily horizon is 12; ours
+    is 20 (§2).
   - Future dates (Kronos's calendar features) come from the published XNYS
     schedule, never from the data. The calendar includes closures that were
     announced only shortly before, e.g. 2025-01-09; that is schedule
@@ -133,7 +143,7 @@ A model refit at origin `r` trains only on rows with `session_date ≤ r`.
     the context (sha256), so a forecast is reproducible and identical after
     a resumed run. Full fp32 precision.
   - Deviations from the paper's price-forecasting settings (Table 6:
-    T = 0.6, top-p 0.9, N = 10 averaged; Table 8: daily lookback 40):
+    T = 0.6, top-p 0.9, N = 10 averaged):
     - **T = 1, top-p = 1.** §4 evaluates each model's own predictive
       distribution. A lower temperature sharpens it and top-p cuts its
       tails; the paper tuned both for a point metric (IC).
@@ -141,8 +151,6 @@ A model refit at origin `r` trains only on rows with `session_date ≤ r`.
       sets Monte-Carlo precision. Under a Gaussian approximation, quantile
       noise inflates the 9-level CRPS by about 2.3% at N = 100 and 1.2% at
       N = 200, a handicap for Kronos that results must state.
-    - **Context 512, not 40.** The paper's lookback is a task setting; this
-      protocol gives every foundation model all history up to its maximum.
 
 ## 4. Forecast output (every model)
 
@@ -200,7 +208,9 @@ All of it is stored in the `forecasts` table: `point` plus `quantiles` (JSONB).
     origins, logged to MLflow). Other summaries, e.g. an exact sample CRPS,
     can be computed later without re-running.
   - A sampled price ≤ 0 is kept and counted per run. The derived quantiles
-    must be positive, because the metrics take logs.
+    must be positive, because the metrics take logs. A non-positive
+    quantile stops the run. No floor or repair rule exists, so a model
+    whose quantiles reach zero cannot be scored as configured.
 
 ## 5. Metrics
 
@@ -267,6 +277,26 @@ Computed per model × stock × horizon:
   - coverage vs nominal level
   - 95% width vs horizon
   - reliability diagram
+
+### 5.4 Secondary diagnostic: pull toward the recent mean
+
+Defined before any Kronos-base forecast existed (changelog). It describes
+behaviour; it never ranks or selects models, and the headline stays §5.1–5.3.
+
+- For each origin `t`: `z_t = (close_t − mean) / std` of the close over the
+  40 sessions ending at `t` (sample std). The window is fixed at 40 for
+  every model; it is Kronos's V1 context.
+- Predicted move `m̂(t,h) = log(median(t,h) / close_t)`; realized move
+  `m(t,h) = log(close_{t+h} / close_t)`.
+- Report per model, stock and `h ∈ {1, 5, 20}`: the OLS slope of `m̂` on
+  `z_t` and of `m` on `z_t` (the realized slope is the benchmark, the same
+  for every model), with the §5.3 block-bootstrap intervals, plus the
+  Spearman correlation of `m̂` with `z_t`.
+- Reading: a negative predicted slope is a pull toward the recent mean. It
+  is an error only to the extent it differs from the realized slope; these
+  stocks show some short-term mean reversion of their own
+  (`EDA_FINDINGS.md` §5). M9 reports the same diagnostic, so zero-shot and
+  fine-tuned Kronos can be compared on it.
 
 ## 6. Fair-comparison checklist
 
@@ -358,3 +388,5 @@ This lives in the database for now, and in MLflow from M6.
 | 2026-12-06 | Clarified §5.3 as implemented in M5, with no change to the protocol: **(1)** "averaged over h = 1 … 20" means a metric's mean over all 20 horizons per origin, then over origins. **(2)** Bootstrap blocks start uniformly in `[0, n − 20]` (non-circular) and are concatenated and truncated to `n` origins. **(3)** "Per calendar year" means the year of the **target** date, so 2022–2026 are all clean years. | The spec did not pin these details down. |
 | 2026-12-06 | M7, before any TimesFM-3 run: **(1)** §3 fixes the configuration of zero-shot foundation models in advance (no tuning) and records the TimesFM-3 V1 configuration. **(2)** §4 adds one rule for models whose native quantile levels differ from the 9 levels, and states that native quantiles are stored. **(3)** §7 records TimesFM-3's documented pretraining data. **(4)** §8 hardware includes the GPU for GPU models. | TimesFM-3's quantile head emits fixed deciles (0.1 … 0.9), so 0.025 / 0.05 / 0.95 / 0.975 do not exist natively and 0.25 / 0.75 are not native; the protocol must say how they are produced before results exist. Kronos zero-shot (M8) faces the same configuration question, so the rule is written once. |
 | 2026-12-06 | M8, before any Kronos run on real data: **(1)** §3 records the Kronos zero-shot V1 configuration (Kronos-small, OHLC, 512-session context, T = 1 / top-p = 1, 200 paths, XNYS dates) and its deviations from the paper. **(2)** §4 adds the rule for sample-based models: empirical quantiles, stored paths, non-positive samples counted. **(3)** §7 records Kronos's pretraining data and makes origins on or after 2024-07-01 its headline period, with every model scored on the same origins. | Kronos returns sampled paths, not quantiles, and its pretraining overlaps 2022–mid-2024 for US stocks. The checkpoint, sample count and context were chosen from a cost benchmark on synthetic data and the paper's own numbers, before any Kronos forecast of these stocks existed. |
+| 2026-12-06 | **M8 amendment, after the first Kronos run failed.** **(1)** §3's zero-shot context rule becomes: the authors' published daily lookback from their forecasting evaluation, else all history up to the documented maximum. TimesFM-3 is unchanged: its authors' benchmark runners pass all history and publish no daily lookback (verified in their code). **(2)** Kronos's context becomes the last **40** sessions (paper Table 8), replacing 512. **(3)** The checkpoint becomes **Kronos-base** (revision `2b554741`), replacing Kronos-small; the model is named `kronos-base`. T = 1 / top-p = 1, 200 paths, OHLC input and XNYS dates are unchanged. The abandoned `kronos-small` run (backtest run 5, 300 NVDA origins, status `failed`) stays in the database. Its forecasts are never scored or reported. | Run 5 (Kronos-small, 512 sessions) stopped at NVDA origin 2023-04-11: the 2.5% quantile at h = 20 was ≤ 0, which the runner rejects because metrics take logs. A diagnostic looked only at forecast shapes, never at realized prices or scores. It showed that the failure was systematic. With 256–512-session contexts, Kronos pulls the price toward the context mean. Examples: NVDA's 20-day median at 0.5–0.66× the last close; XOM's at 0.70×; a 1-day median of 0.86–0.93× at 256–400 sessions. This held for every seed, for both sampling settings, and with real volume added. It did not happen on synthetic random walks. It is not a context-handling or numerical fault: 256–400-session contexts never reach the predictor's sliding window but are already biased at h = 1, and the inputs are finite and inside the ±5 clip. Synthetic trending series reproduce it in both checkpoints, without market data. In these tests the pull acted toward the context mean in z-score space. Its direction followed the sign of the last price's z-score within the context. Its size in price grew with the context's price range, so a long context on a trending stock turned it into a large move, with tails below zero. Why the model behaves this way is not established. With 40 sessions the forecasts are well-formed. The pull shrinks but is not removed. Mean reversion is not in itself an error, so §5.4 measures it against realized moves. The rule now follows the authors' evaluation setting instead of the capacity limit. Kronos-small had been chosen only because Kronos-base cost ~49 h at 512 sessions; at 40 sessions it costs ~5 h, so the largest released checkpoint is used. 40 was chosen from the paper, not from comparing contexts; no context was picked by its results. |
+| 2026-12-06 | M8, before any Kronos-base run: §5.4 adds a secondary diagnostic, the slope of each model's predicted move on the last price's z-score over 40 sessions, next to the realized slope. | The amendment diagnostic found that Kronos pulls toward the context mean. Whether that helps or hurts is an empirical question, so its measurement is fixed before results exist. It ranks nothing. |
