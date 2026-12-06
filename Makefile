@@ -1,5 +1,5 @@
-.PHONY: check lint format test test-integration test-all \
-	db-up db-down db-shell db-init ingest snapshot backtest-baselines report-baselines \
+.PHONY: check lint format test test-integration test-mlflow test-all \
+	db-up db-down db-shell db-init mlflow-up mlflow-down mlflow-logs ingest snapshot backtest-baselines report-baselines \
 	notebooks-strip notebooks-run
 
 # --- Code quality -----------------------------------------------------------
@@ -8,7 +8,7 @@ check:
 	uv run ruff check .
 	uv run ruff format --check .
 	uv run nbstripout --verify notebooks/*.ipynb
-	uv run pytest -m "not integration"
+	uv run pytest -m "not integration and not mlflow"
 
 lint:
 	uv run ruff check .
@@ -18,10 +18,13 @@ format:
 	uv run ruff format .
 
 test:
-	uv run pytest -m "not integration"
+	uv run pytest -m "not integration and not mlflow"
 
 test-integration:
 	uv run pytest -m integration
+
+test-mlflow:
+	uv run pytest -m mlflow
 
 test-all:
 	uv run pytest
@@ -39,6 +42,18 @@ db-shell:
 
 db-init:
 	uv run fintech-larper db-init
+
+# --- Experiment tracking (MLflow, backed by the postgres service) ------------
+
+mlflow-up:
+	docker compose up -d --build --wait mlflow
+	@echo "MLflow UI: http://localhost:5001 (or MLFLOW_PORT from .env)"
+
+mlflow-down:
+	docker compose stop mlflow
+
+mlflow-logs:
+	docker compose logs -f mlflow
 
 # --- Data -------------------------------------------------------------------
 

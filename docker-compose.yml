@@ -15,5 +15,35 @@ services:
       timeout: 5s
       retries: 15
 
+  # Experiment tracking (M6). Runs and metrics live in the `mlflow` database
+  # of the postgres service; artifacts live in the mlflow-artifacts volume
+  # and are uploaded/downloaded through the server.
+  mlflow:
+    build: docker/mlflow
+    image: fintech-larper-mlflow:3.18.0
+    container_name: fintech-larper-mlflow
+    env_file: .env
+    environment:
+      POSTGRES_HOST: postgres  # .env says localhost, which is the host's view
+      POSTGRES_PORT: "5432"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    ports:
+      # Bound to localhost only; 5000 is taken by AirPlay on macOS.
+      - "127.0.0.1:${MLFLOW_PORT:-5001}:5000"
+    volumes:
+      - mlflow-artifacts:/mlflow/artifacts
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request; urllib.request.urlopen('http://localhost:5000/health')"
+      interval: 3s
+      timeout: 5s
+      retries: 40
+
 volumes:
   pgdata:
+  mlflow-artifacts:
