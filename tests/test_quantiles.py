@@ -77,3 +77,16 @@ def test_invalid_native_levels_raise(levels) -> None:
 def test_wrong_number_of_values_raises() -> None:
     with pytest.raises(ValueError, match="levels"):
         map_levels(np.zeros(8), DECILES, QUANTILES)
+
+
+def test_sample_quantiles_are_numpys_linear_quantiles() -> None:
+    from fintech_larper.models.quantiles import sample_quantiles
+
+    rng = np.random.default_rng(3)
+    paths = 100 * np.exp(rng.normal(0, 0.02, (200, 20)).cumsum(axis=1))
+    q = sample_quantiles(paths)
+    assert q.shape == (20, len(QUANTILES))
+    assert np.allclose(q, np.quantile(paths, QUANTILES, axis=0).T)
+    assert (np.diff(q, axis=1) >= 0).all()
+    with pytest.raises(ValueError):
+        sample_quantiles(paths[:1])

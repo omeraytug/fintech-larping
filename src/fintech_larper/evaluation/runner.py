@@ -11,9 +11,10 @@ import platform
 import re
 import subprocess
 import time
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
 from dataclasses import dataclass, field
 from datetime import date
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import numpy as np
@@ -39,7 +40,12 @@ from fintech_larper.evaluation.walk_forward import (
     refit_dates,
 )
 from fintech_larper.models.base import Forecaster
-from fintech_larper.models.quantiles import MAPPING_RULE, to_quantiles
+from fintech_larper.models.quantiles import (
+    MAPPING_RULE,
+    SAMPLE_RULE,
+    sample_quantiles,
+    to_quantiles,
+)
 
 if TYPE_CHECKING:
     from fintech_larper.tracking import Tracker
@@ -47,31 +53,48 @@ if TYPE_CHECKING:
 log = logging.getLogger(__name__)
 
 QUANTILE_KEYS = [f"{q:g}" for q in QUANTILES]
+# Sampled paths of sample-based models (gitignored, like all of data/).
+SAMPLES_DIR = Path("data/samples")
 
 
-def level_keys(levels) -> list[str]:
+def level_keys(levels: Sequence[float]) -> list[str]:
     """JSON keys of the `quantiles` map, e.g. 0.025 -> "0.025"."""
     return [f"{q:g}" for q in levels]
 
 
 WRITE_CHUNK = 5000
+# Origins per stored chunk: a long backtest that is interrupted loses at most
+# one chunk and resumes from the next one.
+ORIGIN_CHUNK = 50
 
 
 @dataclass
 class GenerationStats:
     forecasts: int = 0
     crossed_quantiles: int = 0
+    # Sample-based models: sampled prices <= 0 (kept in the stored paths; the
+    # quantiles derived from them must still be positive).
+    nonpositive_samples: int = 0
     fit_dates: list[pd.Timestamp] = field(default_factory=list)
 
+    def add(self, other: "GenerationStats") -> None:
+        self.forecasts += other.forecasts
+        self.crossed_quantiles += other.crossed_quantiles
+        self.nonpositive_samples += other.nonpositive_samples
+        self.fit_dates += other.fit_dates
 
-def generate_forecasts(
+
+def iter_forecasts(
     model: Forecaster,
     frame: pd.DataFrame,
     origins: pd.DatetimeIndex,
     horizon: int = MAX_HORIZON,
     skip: frozenset[pd.Timestamp] = frozenset(),
-) -> tuple[pd.DataFrame, GenerationStats]:
-    """Run `model` over `origins` for one stock.
+    chunk: int | None = None,
+) -> Iterator[tuple[pd.DataFrame, GenerationStats]]:
+    """Run `model` over `origins` for one stock, yielding the forecasts of
+    every `chunk` predicted origins (all at once if None). The model keeps
+    its fitted state from one chunk to the next.
 
     `frame` is indexed by session_date and holds only the allowed input
     columns. Origins in `skip` are not predicted, but the refit schedule is
@@ -80,15 +103,18 @@ def generate_forecasts(
 
     Validation and the crossed-quantile count apply to the model's native
     output. A model with other native levels gets a `native` column too:
-    its sorted native quantiles, before the spec §4 mapping.
+    its sorted native quantiles, before the spec §4 mapping. A sample-based
+    model gets a `samples` column: the sampled prices at that horizon.
     """
     refits = refit_dates(origins, model.refit_every)
     levels = tuple(model.native_levels)
-    keep_native = levels != QUANTILES
+    sampled = model.output == "samples"
+    keep_native = levels != QUANTILES and not sampled
     todo = origins[~origins.isin(list(skip))]
     stats = GenerationStats()
     rows: list[dict] = []
     fitted_at: pd.Timestamp | None = None
+    done = 0
 
     for window in iter_windows(frame, todo, horizon):
         refit_at = latest_refit(refits, window.origin)
@@ -98,20 +124,20 @@ def generate_forecasts(
             stats.fit_dates.append(refit_at)
 
         raw = np.asarray(model.predict(window.history, horizon), dtype=float)
-        if raw.shape != (horizon, len(levels)):
-            raise ValueError(
-                f"{model.name} returned shape {raw.shape}, "
-                f"expected {(horizon, len(levels))}"
-            )
-        if not np.isfinite(raw).all() or (raw <= 0).any():
-            raise ValueError(
-                f"{model.name} returned non-finite or non-positive prices "
-                f"at origin {window.origin.date()}"
-            )
-        crossed = (np.diff(raw, axis=1) < 0).any(axis=1)
-        stats.crossed_quantiles += int(crossed.sum())
-        raw = np.sort(raw, axis=1)
-        q = to_quantiles(raw, levels)
+        if sampled:
+            q = _quantiles_from_samples(model, raw, horizon, window.origin)
+            stats.nonpositive_samples += int((raw <= 0).sum())
+        else:
+            if raw.shape != (horizon, len(levels)):
+                raise ValueError(
+                    f"{model.name} returned shape {raw.shape}, "
+                    f"expected {(horizon, len(levels))}"
+                )
+            _check_prices(model, raw, window.origin)
+            crossed = (np.diff(raw, axis=1) < 0).any(axis=1)
+            stats.crossed_quantiles += int(crossed.sum())
+            raw = np.sort(raw, axis=1)
+            q = to_quantiles(raw, levels)
 
         for h in range(horizon):
             row = {
@@ -123,10 +149,59 @@ def generate_forecasts(
             }
             if keep_native:
                 row["native"] = raw[h]
+            if sampled:
+                row["samples"] = raw[:, h].astype(np.float32)
             rows.append(row)
         stats.forecasts += horizon
+        done += 1
+        if chunk is not None and done % chunk == 0:
+            yield pd.DataFrame(rows), stats
+            rows, stats = [], GenerationStats()
 
-    return pd.DataFrame(rows), stats
+    if rows or stats.fit_dates:
+        yield pd.DataFrame(rows), stats
+
+
+def generate_forecasts(
+    model: Forecaster,
+    frame: pd.DataFrame,
+    origins: pd.DatetimeIndex,
+    horizon: int = MAX_HORIZON,
+    skip: frozenset[pd.Timestamp] = frozenset(),
+) -> tuple[pd.DataFrame, GenerationStats]:
+    """All forecasts of `iter_forecasts` in one frame (no database)."""
+    frames, stats = [], GenerationStats()
+    for df, part in iter_forecasts(model, frame, origins, horizon, skip):
+        frames.append(df)
+        stats.add(part)
+    return (pd.concat(frames, ignore_index=True) if frames else pd.DataFrame()), stats
+
+
+def _check_prices(model: Forecaster, values: np.ndarray, origin) -> None:
+    if not np.isfinite(values).all() or (values <= 0).any():
+        raise ValueError(
+            f"{model.name} returned non-finite or non-positive prices "
+            f"at origin {origin.date()}"
+        )
+
+
+def _quantiles_from_samples(
+    model: Forecaster, paths: np.ndarray, horizon: int, origin
+) -> np.ndarray:
+    """The V1 quantiles of sampled paths (spec §4). Individual paths may hold
+    non-positive prices; the quantiles may not, because metrics take logs."""
+    if paths.ndim != 2 or paths.shape[1] != horizon or paths.shape[0] < 2:
+        raise ValueError(
+            f"{model.name} returned paths of shape {paths.shape}, "
+            f"expected (n_paths >= 2, {horizon})"
+        )
+    if not np.isfinite(paths).all():
+        raise ValueError(
+            f"{model.name} returned non-finite paths at origin {origin.date()}"
+        )
+    q = sample_quantiles(paths)
+    _check_prices(model, q, origin)
+    return q
 
 
 # --- Persistence -------------------------------------------------------------
@@ -180,7 +255,10 @@ def run_config(model: Forecaster) -> dict[str, Any]:
     they differ from the V1 levels (spec §4), so stored native quantiles can
     be re-mapped later without re-running the model."""
     config = dict(model.config())
-    if tuple(model.native_levels) != QUANTILES:
+    if model.output == "samples":
+        config["output"] = "samples"
+        config["sample_quantiles"] = SAMPLE_RULE
+    elif tuple(model.native_levels) != QUANTILES:
         config["native_levels"] = list(model.native_levels)
         config["quantile_mapping"] = MAPPING_RULE
     return config
@@ -256,6 +334,30 @@ def write_forecasts(
     return len(records)
 
 
+def samples_path(
+    root: Path,
+    input_version: str,
+    model: Forecaster,
+    run_id: int,
+    ticker: str,
+    first_origin: pd.Timestamp,
+) -> Path:
+    """Where one chunk of one run's sampled paths for one stock is stored."""
+    run_dir = root / input_version / f"{model.name}-v{model.version}" / f"run{run_id}"
+    return run_dir / ticker / f"{first_origin.date()}.parquet"
+
+
+def write_samples(df: pd.DataFrame, path: Path) -> Path:
+    """Store the sampled prices: one row per (origin, horizon), with the
+    `samples` column as a float32 list. These are the model's raw output;
+    quantiles or other summaries can be re-derived without re-running."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    out = df[["origin_date", "horizon", "target_date", "samples"]].copy()
+    out["samples"] = out["samples"].map(lambda a: np.asarray(a, np.float32))
+    out.to_parquet(path, index=False)
+    return path
+
+
 def stock_frame(bars: pd.DataFrame, ticker: str, input_version: str) -> pd.DataFrame:
     """One stock's rows, indexed by session_date, restricted to the input
     columns of `input_version` (the model's whole information set)."""
@@ -276,11 +378,14 @@ def run_backtest(
     train_end: date = TRAIN_END,
     eval_end: date = EVAL_END,
     tracker: "Tracker | None" = None,
+    samples_dir: Path = SAMPLES_DIR,
 ) -> BacktestResult:
     """Backtest one model on every ticker and store its forecasts.
 
     With a `tracker`, the run is also logged to the `<V>-backtest` MLflow
     experiment: params at the start, per-ticker progress, cost at the end.
+    A sample-based model's paths go to Parquet files under `samples_dir`
+    (and to MLflow as artifacts).
     """
     if input_version not in INPUT_COLUMNS:
         raise ValueError(f"Unknown input version {input_version!r}")
@@ -305,7 +410,8 @@ def run_backtest(
     ml_run = _start_tracking(tracker, run_id, record, train_end, eval_end)
 
     started = time.perf_counter()
-    written = crossed = fits = 0
+    written = crossed = fits = nonpositive = 0
+    sample_files: list[Path] = []
     try:
         for ticker in tickers:
             frame = stock_frame(bars, ticker, input_version)
@@ -321,11 +427,32 @@ def run_backtest(
                 len(skip & set(origins)),
             )
             t0 = time.perf_counter()
-            df, stats = generate_forecasts(model, frame, origins, skip=skip)
-            if not df.empty:
-                written += write_forecasts(engine, df, model, input_version, ticker)
-            crossed += stats.crossed_quantiles
-            fits += len(stats.fit_dates)
+            stats = GenerationStats()
+            chunks = iter_forecasts(
+                model, frame, origins, skip=skip, chunk=ORIGIN_CHUNK
+            )
+            for df, part in chunks:
+                # Stored as soon as each chunk is done, so an interrupted run
+                # resumes from the next chunk.
+                if not df.empty:
+                    written += write_forecasts(engine, df, model, input_version, ticker)
+                    if "samples" in df:
+                        where = samples_path(
+                            samples_dir,
+                            input_version,
+                            model,
+                            run_id,
+                            ticker,
+                            df["origin_date"].iloc[0],
+                        )
+                        sample_files.append(write_samples(df, where))
+                stats.add(part)
+                nonpositive += part.nonpositive_samples
+                crossed += part.crossed_quantiles
+                fits += len(part.fit_dates)
+                log.debug(
+                    "%s %s: %d forecasts so far", model.name, ticker, stats.forecasts
+                )
             seconds = time.perf_counter() - t0
             log.info(
                 "%s %s: %d forecasts, %d fits, %.1fs",
@@ -343,10 +470,16 @@ def run_backtest(
                         f"fits/{ticker}": len(stats.fit_dates),
                         f"crossed_quantiles/{ticker}": stats.crossed_quantiles,
                         f"seconds/{ticker}": seconds,
-                    },
+                    }
+                    | (
+                        {f"nonpositive_samples/{ticker}": stats.nonpositive_samples}
+                        if model.output == "samples"
+                        else {}
+                    ),
                 )
-    except Exception as exc:
-        _finish(engine, run_id, "failed", written, crossed, fits, started, str(exc))
+    except BaseException as exc:  # also Ctrl-C: never leave a run "running"
+        error = str(exc) or type(exc).__name__
+        _finish(engine, run_id, "failed", written, crossed, fits, started, error)
         if ml_run:
             tracker.end_run(ml_run, "FAILED")
         raise
@@ -360,9 +493,14 @@ def run_backtest(
                 "fits": fits,
                 "crossed_quantiles": crossed,
                 "wall_seconds": wall,
-            },
+            }
+            | ({"nonpositive_samples": nonpositive} if sample_files else {}),
         )
+        if sample_files:
+            tracker.log_artifacts(ml_run, sample_files)
         tracker.end_run(ml_run)
+    if nonpositive:
+        log.warning("%s: %d sampled prices <= 0 (kept)", probe.name, nonpositive)
     return BacktestResult(run_id, written, crossed, fits, wall)
 
 
