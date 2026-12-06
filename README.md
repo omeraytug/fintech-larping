@@ -56,6 +56,12 @@ make report-baselines    # score them (V1 spec §5); tables to data/reports/V1/
 make mlflow-up           # MLflow UI on http://localhost:5001 (tracking: TRACKING.md)
 make test-mlflow         # tests against the running MLflow server
 
+# GPU models (Linux + NVIDIA GPU; optional dependency groups, not in CI)
+uv sync --group timesfm  # torch + TimesFM-3 (a plain `uv sync` removes them)
+make test-timesfm        # tests against the real checkpoint
+make backtest-timesfm    # TimesFM-3 zero-shot backtest (downloads the checkpoint first)
+make report-v1           # every V1 model next to the baselines, with cost
+
 make notebooks-run     # execute all notebooks top to bottom
 make notebooks-strip   # remove outputs before committing a notebook
 ```
