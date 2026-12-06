@@ -42,6 +42,15 @@ timesfm = [
     { include-group = "torch" },
     "timesfm[torch]==3.0.2",
 ]
+# Kronos is not a package: its model code is vendored unmodified in
+# src/fintech_larper/models/vendor/kronos/; these are its runtime imports.
+kronos = [
+    { include-group = "torch" },
+    "einops==0.8.1",
+    "huggingface-hub>=0.33",
+    "safetensors>=0.6",
+    "tqdm>=4.67",
+]
 
 [tool.uv]
 default-groups = ["dev", "notebooks"]
@@ -53,6 +62,8 @@ build-backend = "uv_build"
 [tool.ruff]
 target-version = "py313"
 line-length = 88
+# Third-party code kept byte-identical to upstream.
+extend-exclude = ["src/fintech_larper/models/vendor"]
 
 [tool.ruff.lint]
 select = ["E", "F", "I"]
@@ -68,4 +79,5 @@ markers = [
     "integration: needs a running PostgreSQL (DATABASE_URL); run with `make test-integration`",
     "mlflow: needs a running MLflow server (MLFLOW_TRACKING_URI); run with `make test-mlflow`",
     "timesfm: needs the timesfm group and the checkpoint; run with `make test-timesfm`",
+    "kronos: needs the kronos group and the checkpoints; run with `make test-kronos`",
 ]
