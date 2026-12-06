@@ -6,6 +6,8 @@ from typing import Any, ClassVar
 import numpy as np
 import pandas as pd
 
+from fintech_larper.config import QUANTILES
+
 
 class Forecaster(ABC):
     """A per-stock forecaster.
@@ -21,9 +23,16 @@ class Forecaster(ABC):
     """
 
     name: ClassVar[str]
+    # Bump when anything that changes the forecasts changes (code, checkpoint,
+    # library version): stored forecasts are keyed by (name, version).
     version: ClassVar[str] = "1"
     # Refit every N origins; None = fit once at the first origin.
     refit_every: ClassVar[int | None] = None
+    # Quantile levels `predict` returns. A model whose native levels differ
+    # (e.g. TimesFM-3's deciles) declares them here. The runner then maps its
+    # output to QUANTILES with the spec §4 rule and also stores the native
+    # values.
+    native_levels: ClassVar[tuple[float, ...]] = QUANTILES
 
     def config(self) -> dict[str, Any]:
         """Hyperparameters and settings, recorded with every run."""
@@ -32,7 +41,12 @@ class Forecaster(ABC):
     def fit(self, history: pd.DataFrame) -> None:
         """Train on `history`. Models without parameters can skip this."""
 
+    def hardware(self) -> str | None:
+        """Accelerator details for the run record (e.g. GPU, CUDA, torch).
+        None for models that run on the CPU only."""
+        return None
+
     @abstractmethod
     def predict(self, history: pd.DataFrame, horizon: int) -> np.ndarray:
-        """Return an array of shape (horizon, len(QUANTILES)): the forecast
-        quantiles of close(t+1 ... t+horizon), in price units."""
+        """Return an array of shape (horizon, len(native_levels)): the
+        forecast quantiles of close(t+1 ... t+horizon), in price units."""

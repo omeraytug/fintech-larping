@@ -28,7 +28,7 @@ There are two experiments per input version.
 
 **`V1-backtest`** gets one run per model per `backtest` command:
 
-- **Tags:** model, model version, input version, `backtest_run_id` (the row in `backtest_runs`), snapshot sha256, git SHA, hardware.
+- **Tags:** model, model version, input version, `backtest_run_id` (the row in `backtest_runs`), snapshot sha256, git SHA, hardware (OS, CPU model, Python; for GPU models also the GPU, CUDA and torch versions).
 - **Params:** model, version, tickers, `train_end` / `eval_end`, and the model config flattened (e.g. `config.refit_every`).
 - **Metrics:**
   - per ticker, as each ticker finishes: `forecasts/NVDA`, `fits/NVDA`, `seconds/NVDA`, `crossed_quantiles/NVDA`
@@ -40,7 +40,7 @@ There are two experiments per input version.
 - **Parent:**
   - params: baseline, models, tickers, bootstrap settings, snapshot and its hash
   - tags: the git SHA of the metrics code
-  - artifacts: `report.txt`, `summary.csv`, `relative_skill.csv`, `by_year.csv`
+  - artifacts: `report.txt`, `summary.csv`, `relative_skill.csv`, `by_year.csv`, `cost.csv` (wall time, fits and hardware of each model's latest backtest)
 - **Child (per model):**
   - params: model version, config, and the backtest run that produced the forecasts
   - relative skill vs naive (geometric mean across stocks), with the 95% bootstrap interval: `rel_mae/h1`, `rel_mae_lo/h1`, `rel_mae_hi/h1`, `rel_crps/…`, for `h1`, `h5`, `h20` and `h1-20`

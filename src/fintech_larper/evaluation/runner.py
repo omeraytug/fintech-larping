@@ -8,6 +8,7 @@ records the run in `backtest_runs`.
 
 import logging
 import platform
+import re
 import subprocess
 import time
 from collections.abc import Sequence
@@ -38,6 +39,7 @@ from fintech_larper.evaluation.walk_forward import (
     refit_dates,
 )
 from fintech_larper.models.base import Forecaster
+from fintech_larper.models.quantiles import MAPPING_RULE, to_quantiles
 
 if TYPE_CHECKING:
     from fintech_larper.tracking import Tracker
@@ -45,6 +47,13 @@ if TYPE_CHECKING:
 log = logging.getLogger(__name__)
 
 QUANTILE_KEYS = [f"{q:g}" for q in QUANTILES]
+
+
+def level_keys(levels) -> list[str]:
+    """JSON keys of the `quantiles` map, e.g. 0.025 -> "0.025"."""
+    return [f"{q:g}" for q in levels]
+
+
 WRITE_CHUNK = 5000
 
 
@@ -68,8 +77,14 @@ def generate_forecasts(
     columns. Origins in `skip` are not predicted, but the refit schedule is
     still computed from the full origin list, so a resumed run refits at the
     same dates as an uninterrupted one.
+
+    Validation and the crossed-quantile count apply to the model's native
+    output. A model with other native levels gets a `native` column too:
+    its sorted native quantiles, before the spec §4 mapping.
     """
     refits = refit_dates(origins, model.refit_every)
+    levels = tuple(model.native_levels)
+    keep_native = levels != QUANTILES
     todo = origins[~origins.isin(list(skip))]
     stats = GenerationStats()
     rows: list[dict] = []
@@ -82,31 +97,33 @@ def generate_forecasts(
             fitted_at = refit_at
             stats.fit_dates.append(refit_at)
 
-        q = np.asarray(model.predict(window.history, horizon), dtype=float)
-        if q.shape != (horizon, len(QUANTILES)):
+        raw = np.asarray(model.predict(window.history, horizon), dtype=float)
+        if raw.shape != (horizon, len(levels)):
             raise ValueError(
-                f"{model.name} returned shape {q.shape}, "
-                f"expected {(horizon, len(QUANTILES))}"
+                f"{model.name} returned shape {raw.shape}, "
+                f"expected {(horizon, len(levels))}"
             )
-        if not np.isfinite(q).all() or (q <= 0).any():
+        if not np.isfinite(raw).all() or (raw <= 0).any():
             raise ValueError(
                 f"{model.name} returned non-finite or non-positive prices "
                 f"at origin {window.origin.date()}"
             )
-        crossed = (np.diff(q, axis=1) < 0).any(axis=1)
+        crossed = (np.diff(raw, axis=1) < 0).any(axis=1)
         stats.crossed_quantiles += int(crossed.sum())
-        q = np.sort(q, axis=1)
+        raw = np.sort(raw, axis=1)
+        q = to_quantiles(raw, levels)
 
         for h in range(horizon):
-            rows.append(
-                {
-                    "origin_date": window.origin,
-                    "horizon": h + 1,
-                    "target_date": window.target_dates[h],
-                    "point": q[h, MEDIAN_INDEX],
-                    "quantiles": q[h],
-                }
-            )
+            row = {
+                "origin_date": window.origin,
+                "horizon": h + 1,
+                "target_date": window.target_dates[h],
+                "point": q[h, MEDIAN_INDEX],
+                "quantiles": q[h],
+            }
+            if keep_native:
+                row["native"] = raw[h]
+            rows.append(row)
         stats.forecasts += horizon
 
     return pd.DataFrame(rows), stats
@@ -137,9 +154,36 @@ def current_git_sha() -> str | None:
     return f"{sha}-dirty" if dirty else sha
 
 
-def _hardware() -> str:
-    cpu = platform.processor() or platform.machine()
-    return f"{platform.platform()} | {cpu} | python {platform.python_version()}"
+def _cpu_name() -> str:
+    """The CPU model, e.g. "Intel(R) Core(TM) i7-14700KF"; on Linux
+    `platform.processor()` only says "x86_64"."""
+    try:
+        with open("/proc/cpuinfo") as f:
+            match = re.search(r"^model name\s*:\s*(.+)$", f.read(), re.MULTILINE)
+        if match:
+            return match.group(1).strip()
+    except OSError:
+        pass
+    return platform.processor() or platform.machine()
+
+
+def _hardware(model: Forecaster | None = None) -> str:
+    parts = [platform.platform(), _cpu_name(), f"python {platform.python_version()}"]
+    accelerator = model.hardware() if model is not None else None
+    if accelerator:
+        parts.append(accelerator)
+    return " | ".join(parts)
+
+
+def run_config(model: Forecaster) -> dict[str, Any]:
+    """The model's config, plus its native levels and the mapping rule when
+    they differ from the V1 levels (spec §4), so stored native quantiles can
+    be re-mapped later without re-running the model."""
+    config = dict(model.config())
+    if tuple(model.native_levels) != QUANTILES:
+        config["native_levels"] = list(model.native_levels)
+        config["quantile_mapping"] = MAPPING_RULE
+    return config
 
 
 def stored_origins(
@@ -168,20 +212,27 @@ def write_forecasts(
     input_version: str,
     ticker: str,
 ) -> int:
-    records = [
-        {
-            "model": model.name,
-            "model_version": model.version,
-            "input_version": input_version,
-            "ticker": ticker,
-            "origin_date": row.origin_date.date(),
-            "horizon": int(row.horizon),
-            "target_date": row.target_date.date(),
-            "point": float(row.point),
-            "quantiles": dict(zip(QUANTILE_KEYS, map(float, row.quantiles))),
-        }
-        for row in df.itertuples(index=False)
-    ]
+    native_keys = level_keys(model.native_levels) if "native" in df else None
+    records = []
+    for row in df.itertuples(index=False):
+        # One {level: price} map: the V1 levels, plus the native levels of a
+        # model whose native levels differ. The two agree on shared levels.
+        quantiles = dict(zip(QUANTILE_KEYS, map(float, row.quantiles)))
+        if native_keys is not None:
+            quantiles = dict(zip(native_keys, map(float, row.native))) | quantiles
+        records.append(
+            {
+                "model": model.name,
+                "model_version": model.version,
+                "input_version": input_version,
+                "ticker": ticker,
+                "origin_date": row.origin_date.date(),
+                "horizon": int(row.horizon),
+                "target_date": row.target_date.date(),
+                "point": float(row.point),
+                "quantiles": quantiles,
+            }
+        )
     with engine.begin() as conn:
         for i in range(0, len(records), WRITE_CHUNK):
             stmt = pg_insert(forecasts).values(records[i : i + WRITE_CHUNK])
@@ -239,11 +290,11 @@ def run_backtest(
         "model": probe.name,
         "model_version": probe.version,
         "input_version": input_version,
-        "config": probe.config(),
+        "config": run_config(probe),
         "tickers": list(tickers),
         "snapshot_sha256": snapshot_sha256,
         "git_sha": current_git_sha(),
-        "hardware": _hardware(),
+        "hardware": _hardware(probe),
     }
     with engine.begin() as conn:
         run_id = conn.execute(

@@ -7,6 +7,7 @@ from fintech_larper.data.ingest import normalize_history
 from fintech_larper.evaluation.report import (
     attach_actuals,
     build_report,
+    cost_table,
     format_report,
     save_report,
 )
@@ -92,3 +93,24 @@ def test_format_and_save(report, tmp_path) -> None:
 def test_baseline_must_be_reported(forecasts, bars) -> None:
     with pytest.raises(ValueError, match="baseline"):
         build_report(attach_actuals(forecasts, bars), "V1", models=["drift"])
+
+
+def test_cost_table_is_printed_and_saved(report, tmp_path) -> None:
+    from dataclasses import replace
+
+    runs = {
+        "naive": {
+            "id": 1,
+            "forecasts_written": 100,
+            "fits": 2,
+            "wall_seconds": 1.25,
+            "hardware": "cpu box",
+        },
+        "drift": None,  # no backtest recorded: left out
+    }
+    with_cost = replace(report, cost=cost_table(runs))
+    assert list(with_cost.cost.index) == ["naive"]
+    text = format_report(with_cost)
+    assert "== Cost" in text and "naive: cpu box" in text
+    written = save_report(with_cost, tmp_path)
+    assert "cost.csv" in {p.name for p in written}
