@@ -201,9 +201,10 @@ def track_report(
     """
     experiment = evaluation_experiment(report.input_version)
     tags = dict(tags or {}) | {"input_version": report.input_version}
-    parent = tracker.start_run(
-        experiment, f"report: {', '.join(report.models)}", tags=tags
-    )
+    name = f"report: {', '.join(report.models)}"
+    if report.origins_from:
+        name += f" (origins from {report.origins_from})"
+    parent = tracker.start_run(experiment, name, tags=tags)
     try:
         tracker.log_params(parent, flatten(run_params))
         tracker.log_artifacts(parent, artifacts)

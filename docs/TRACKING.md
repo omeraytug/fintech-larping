@@ -33,12 +33,14 @@ There are two experiments per input version.
 - **Metrics:**
   - per ticker, as each ticker finishes: `forecasts/NVDA`, `fits/NVDA`, `seconds/NVDA`, `crossed_quantiles/NVDA`
   - at the end: `forecasts_written`, `fits`, `wall_seconds`, `crossed_quantiles`
-- **Status:** `FAILED` if the backtest raises.
+  - sample-based models (Kronos) also log `nonpositive_samples/NVDA` and `nonpositive_samples` (sampled prices ≤ 0, kept in the stored paths)
+- **Artifacts:** a sample-based model's sampled paths, one Parquet file per stock and chunk of 50 origins. They are also kept locally under `data/samples/<V>/<model>-v<version>/run<id>/<ticker>/`.
+- **Status:** `FAILED` if the backtest raises or is interrupted (Ctrl-C). Forecasts are stored every 50 origins, so running the same command again resumes.
 
 **`V1-evaluation`** gets one parent run per `report` command, with one child run per model under it:
 
 - **Parent:**
-  - params: baseline, models, tickers, bootstrap settings, snapshot and its hash
+  - params: baseline, models, tickers, bootstrap settings, snapshot and its hash, `origins_from` (`all`, or the first scored origin for a `--origins-from` report such as `make report-v1-clean`)
   - tags: the git SHA of the metrics code
   - artifacts: `report.txt`, `summary.csv`, `relative_skill.csv`, `by_year.csv`, `cost.csv` (wall time, fits and hardware of each model's latest backtest)
 - **Child (per model):**

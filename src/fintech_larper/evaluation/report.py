@@ -113,20 +113,37 @@ class Report:
     by_year: pd.DataFrame  # relative MAE / CRPS per target year
     # Backtest cost per model (spec §6), from `backtest_runs`; see cost_table.
     cost: pd.DataFrame | None = None
+    # Only origins on or after this date were scored (e.g. after a model's
+    # pretraining cutoff, spec §7); None = all origins.
+    origins_from: str | None = None
 
 
-COST_COLUMNS = ["forecasts", "fits", "wall_seconds", "hardware", "backtest_run"]
+COST_COLUMNS = [
+    "forecasts",
+    "fits",
+    "wall_seconds",
+    "complete",
+    "hardware",
+    "backtest_run",
+]
 
 
-def cost_table(runs: Mapping[str, Mapping[str, Any] | None]) -> pd.DataFrame:
+def cost_table(
+    runs: Mapping[str, Mapping[str, Any] | None],
+    stored: Mapping[str, int] | None = None,
+) -> pd.DataFrame:
     """One row per model from its latest backtest that wrote forecasts
-    (`runner.latest_backtest`). A resumed backtest's row covers only the
-    forecasts that run wrote, which the `forecasts` column shows."""
+    (`runner.latest_backtest`). An interrupted and resumed backtest spreads
+    its cost over several runs: `complete` is False when the latest run wrote
+    fewer forecasts than are stored (`stored`: model -> stored forecasts), so
+    its wall time is not the model's full cost."""
+    stored = stored or {}
     rows = {
         model: {
             "forecasts": run["forecasts_written"],
             "fits": run["fits"],
             "wall_seconds": run["wall_seconds"],
+            "complete": run["forecasts_written"] >= stored.get(model, 0),
             "hardware": run["hardware"],
             "backtest_run": run["id"],
         }
@@ -260,8 +277,10 @@ def format_report(report: Report) -> str:
     )
     year = report.by_year[[m for m in report.models if m != report.baseline]]
 
+    period = f" · origins from {report.origins_from}" if report.origins_from else ""
     sections = [
-        f"V1 results · input {report.input_version} · baseline {report.baseline}",
+        f"V1 results · input {report.input_version} · baseline "
+        f"{report.baseline}{period}",
         "Errors are 100·ln(forecast/actual) (≈ %). Relative = model / "
         f"{report.baseline}; < 1 is better. [95% block-bootstrap interval]; "
         "* = beats the baseline (upper end < 1).",
@@ -285,7 +304,8 @@ def format_report(report: Report) -> str:
             f"  {model}: {hw}" for model, hw in report.cost["hardware"].items()
         )
         sections += [
-            "== Cost (latest backtest per model; wall time in seconds) ==",
+            "== Cost (latest backtest per model; wall time in seconds; "
+            "complete = False: resumed run, partial cost) ==",
             cost.to_string(float_format="{:.1f}".format) + "\n\nhardware:\n" + machines,
         ]
     return "\n\n".join(sections) + "\n"
