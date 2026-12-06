@@ -60,6 +60,14 @@ metric decisions are final and metric changes never require re-running models.
 
 ## M6 — MLflow experiment tracking
 
+- [x] MLflow server in Docker Compose (custom image, PostgreSQL backend store,
+      proxied artifacts) — `make mlflow-up`, see `TRACKING.md`
+- [x] Backtests logged: params, config, snapshot hash, git SHA, per-ticker
+      progress, cost
+- [x] Reports logged: tables as artifacts, one child run per model with the
+      §5 metrics and bootstrap intervals
+- [x] CI job that builds the image and tests against the real server
+
 ## M7 — TimesFM-3 zero-shot
 
 ## M8 — Kronos zero-shot
