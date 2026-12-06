@@ -18,6 +18,7 @@ make ingest            # fetch 2016 → yesterday, validate, upsert
 make snapshot          # export 2016 → 2026-10-02 to data/snapshots/
 make db-shell          # psql into the database
 make backtest-baselines  # naive, drift, ARIMA over all origins (reads the snapshot)
+make report-baselines    # metrics from stored forecasts + snapshot actuals
 ```
 
 ## Tables
