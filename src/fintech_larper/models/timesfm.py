@@ -23,6 +23,7 @@ import numpy as np
 import pandas as pd
 
 from fintech_larper.models.base import Forecaster
+from fintech_larper.models.gpu import accelerator, default_device
 
 CHECKPOINT = "google/timesfm-3.0-pytorch"
 # Hugging Face commit of the checkpoint (2026-11-27); pinned so that the
@@ -56,6 +57,7 @@ class Backend(Protocol):
         ...
 
 
+GROUP = "timesfm"
 INSTALL_HINT = "install the timesfm group: `uv sync --group timesfm`"
 
 
@@ -93,9 +95,9 @@ def _installed_version() -> str | None:
 
 
 @functools.cache
-def _shared_backend() -> TimesFM3Backend:
-    """Load the weights once per process; every stock reuses them."""
-    return TimesFM3Backend()
+def _shared_backend(device: str) -> TimesFM3Backend:
+    """Load the weights once per process and device; every stock reuses them."""
+    return TimesFM3Backend(device)
 
 
 def download_checkpoint() -> str:
@@ -106,20 +108,6 @@ def download_checkpoint() -> str:
     return snapshot_download(CHECKPOINT, revision=REVISION)
 
 
-def accelerator() -> str:
-    """GPU, CUDA and torch versions (or "CPU") for the run record."""
-    try:
-        import torch
-    except ImportError as exc:
-        raise RuntimeError(f"TimesFM-3 needs torch; {INSTALL_HINT}") from exc
-
-    if torch.cuda.is_available():
-        device = f"GPU {torch.cuda.get_device_name(0)} | CUDA {torch.version.cuda}"
-    else:
-        device = "CPU (no CUDA)"
-    return f"{device} | torch {torch.__version__}"
-
-
 class TimesFM3Forecaster(Forecaster):
     """TimesFM-3 zero-shot on the log close (V1 spec §3)."""
 
@@ -128,10 +116,12 @@ class TimesFM3Forecaster(Forecaster):
     refit_every = None  # frozen: `fit` only loads the weights
     native_levels = DECILES
 
-    def __init__(self, backend: Backend | None = None) -> None:
+    def __init__(self, backend: Backend | None = None, device: str | None = None):
         # A test passes a fake backend; otherwise the real one is loaded on
         # first use, so creating the object stays cheap and torch-free.
+        # `device` defaults to the GPU when there is one.
         self._backend = backend
+        self._device = device
 
     def config(self) -> dict[str, Any]:
         return {
@@ -147,11 +137,11 @@ class TimesFM3Forecaster(Forecaster):
         }
 
     def hardware(self) -> str | None:
-        return accelerator()
+        return accelerator(GROUP)
 
     def _model(self) -> Backend:
         if self._backend is None:
-            self._backend = _shared_backend()
+            self._backend = _shared_backend(self._device or default_device(GROUP))
         return self._backend
 
     def fit(self, history: pd.DataFrame) -> None:
