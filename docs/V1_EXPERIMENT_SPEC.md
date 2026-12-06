@@ -103,6 +103,46 @@ A model refit at origin `r` trains only on rows with `session_date ≤ r`.
       NVDA's split-adjusted 2016 close is below $1.
     - **The library's quantile sorting is off.** The runner sorts the
       quantiles and counts crossings, as for every other model.
+- **Kronos zero-shot (V1), fixed 2026-12-06 before any run on real data:**
+  - Code: the authors' inference code, vendored unmodified at commit
+    `67b630e6` (Kronos is not a package). Checkpoint
+    `NeoQuasar/Kronos-small` at revision `901c26c1`, tokenizer
+    `NeoQuasar/Kronos-Tokenizer-base` at revision `0e011738`.
+  - **Kronos-small, not Kronos-base.** Kronos has no KV cache, so every
+    sampling step reruns the whole context for every path. Benchmarked on
+    synthetic data on the RTX 4080 SUPER, a full backtest with this
+    configuration takes ~15 h for small and ~49 h for base, and the
+    fine-tuned model (M9) costs the same again. The paper shows base adding
+    little over small: average price-forecasting IC 0.0431 vs 0.0435
+    (Table 14), investment information ratio 1.42 vs 1.52 (Table 10). M9
+    fine-tunes the same checkpoint.
+  - Input: **open/high/low/close as raw prices**, the V1 information set.
+    Volume and amount are zero-filled, the official path for data without
+    volume; the paper evaluates crypto and forex this way. The predictor
+    z-scores each column over the context and clips at ±5, so the
+    split-adjustment factor cancels out (§7).
+  - Context: the **last 512 sessions** (the documented maximum), by the rule
+    above.
+  - Future dates (Kronos's calendar features) come from the published XNYS
+    schedule, never from the data. The calendar includes closures that were
+    announced only shortly before, e.g. 2025-01-09; that is schedule
+    information, not price information.
+  - Sampling: **temperature 1, no top-k or top-p truncation, 200 paths per
+    origin**. Each path is drawn as its own batch row, because the official
+    predictor averages its samples into one path. The seed is derived from
+    the context (sha256), so a forecast is reproducible and identical after
+    a resumed run. Full fp32 precision.
+  - Deviations from the paper's price-forecasting settings (Table 6:
+    T = 0.6, top-p 0.9, N = 10 averaged; Table 8: daily lookback 40):
+    - **T = 1, top-p = 1.** §4 evaluates each model's own predictive
+      distribution. A lower temperature sharpens it and top-p cuts its
+      tails; the paper tuned both for a point metric (IC).
+    - **N = 200.** Ten samples cannot give 2.5% / 97.5% quantiles. N only
+      sets Monte-Carlo precision. Under a Gaussian approximation, quantile
+      noise inflates the 9-level CRPS by about 2.3% at N = 100 and 1.2% at
+      N = 200, a handicap for Kronos that results must state.
+    - **Context 512, not 40.** The paper's lookback is a task setting; this
+      protocol gives every foundation model all history up to its maximum.
 
 ## 4. Forecast output (every model)
 
@@ -124,7 +164,7 @@ All of it is stored in the `forecasts` table: `point` plus `quantiles` (JSONB).
   - Naive, drift, ARIMA: their analytic (Gaussian) intervals.
   - TimesFM: its quantile head (deciles 0.1 … 0.9), mapped to the 9 levels
     as described below.
-  - Kronos: empirical quantiles of its sampled trajectories.
+  - Kronos: empirical quantiles of its sampled trajectories (rule below).
   - XGBoost: quantile regression.
   - N-HiTS: multi-quantile loss.
 - **Quantile crossing:** quantiles must be non-decreasing in `τ`. Crossed
@@ -150,6 +190,17 @@ All of it is stored in the `forecasts` table: `point` plus `quantiles` (JSONB).
     the native levels recorded in the run's config. Changing the rule later
     therefore never requires re-running the model.
   - Crossings are counted on the native output, before the mapping.
+- **Sample-based models** (Kronos) are summarised with one rule, applied by
+  the runner:
+  - At each horizon, the 9 levels are the empirical quantiles of the sampled
+    prices (numpy's default `linear` method, Hyndman–Fan type 7). They
+    cannot cross. Kronos decodes discrete tokens, so its samples repeat
+    values and neighbouring quantiles can tie.
+  - The sampled paths are stored (Parquet, one file per stock and chunk of
+    origins, logged to MLflow). Other summaries, e.g. an exact sample CRPS,
+    can be computed later without re-running.
+  - A sampled price ≤ 0 is kept and counted per run. The derived quantiles
+    must be positive, because the metrics take logs.
 
 ## 5. Metrics
 
@@ -259,6 +310,30 @@ Every model, for each input version:
   years 2024–2026 come after every documented cutoff. The blog post's
   "more than 1 trillion time points" is not broken down further, so the
   unspecified augmented data remains a residual risk.
+- **Kronos.** The paper (arXiv 2508.02739 v1, appendix "Forecasting Task
+  Setup") says the pre-training data "extends up to June 2024" and the test
+  period begins in July 2024. The authors' answers in the GitHub issues
+  ([#14](https://github.com/shiyu-coder/Kronos/issues/14),
+  [#40](https://github.com/shiyu-coder/Kronos/issues/40),
+  [#117](https://github.com/shiyu-coder/Kronos/issues/117),
+  [#204](https://github.com/shiyu-coder/Kronos/issues/204)) give training
+  data up to Feb 2024 and validation in Mar–May 2024. The data includes
+  Nasdaq (8,725 assets) and NYSE (7,073 assets) daily bars from 2000 (paper
+  Table 13). Ticker lists are not published
+  ([#265](https://github.com/shiyu-coder/Kronos/issues/265), unanswered), but
+  the paper's own examples forecast NVDA (Figure 17), so these five stocks
+  are assumed to be in it.
+  - **Kronos's headline results use only origins on or after 2024-07-01**,
+    so the origin and all 20 targets come after both cutoff statements.
+    Every model is scored against naive on the same origins
+    (`report --origins-from 2024-07-01`). Full-period results are reported
+    too, marked as overlapping the pretraining data.
+  - Whether the released weights were pretrained with the per-window
+    normalization that included the forecast window
+    ([#307](https://github.com/shiyu-coder/Kronos/issues/307), unanswered)
+    affects model quality, not this evaluation: at inference the
+    normalization uses the context only, and the context holds only rows up
+    to the origin.
 
 ## 8. Run record
 
@@ -282,3 +357,4 @@ This lives in the database for now, and in MLflow from M6.
 | 2026-12-05 | Clarified §4: naive, drift, and ARIMA model the **log** close (statsforecast), so their Gaussian intervals are log-normal in price space and the naive median is exactly `P_t`. No change to protocol. | In price space a variance estimated over 2016–2026 mixes very different price levels (e.g. NVDA), making intervals meaningless. |
 | 2026-12-06 | Clarified §5.3 as implemented in M5, with no change to the protocol: **(1)** "averaged over h = 1 … 20" means a metric's mean over all 20 horizons per origin, then over origins. **(2)** Bootstrap blocks start uniformly in `[0, n − 20]` (non-circular) and are concatenated and truncated to `n` origins. **(3)** "Per calendar year" means the year of the **target** date, so 2022–2026 are all clean years. | The spec did not pin these details down. |
 | 2026-12-06 | M7, before any TimesFM-3 run: **(1)** §3 fixes the configuration of zero-shot foundation models in advance (no tuning) and records the TimesFM-3 V1 configuration. **(2)** §4 adds one rule for models whose native quantile levels differ from the 9 levels, and states that native quantiles are stored. **(3)** §7 records TimesFM-3's documented pretraining data. **(4)** §8 hardware includes the GPU for GPU models. | TimesFM-3's quantile head emits fixed deciles (0.1 … 0.9), so 0.025 / 0.05 / 0.95 / 0.975 do not exist natively and 0.25 / 0.75 are not native; the protocol must say how they are produced before results exist. Kronos zero-shot (M8) faces the same configuration question, so the rule is written once. |
+| 2026-12-06 | M8, before any Kronos run on real data: **(1)** §3 records the Kronos zero-shot V1 configuration (Kronos-small, OHLC, 512-session context, T = 1 / top-p = 1, 200 paths, XNYS dates) and its deviations from the paper. **(2)** §4 adds the rule for sample-based models: empirical quantiles, stored paths, non-positive samples counted. **(3)** §7 records Kronos's pretraining data and makes origins on or after 2024-07-01 its headline period, with every model scored on the same origins. | Kronos returns sampled paths, not quantiles, and its pretraining overlaps 2022–mid-2024 for US stocks. The checkpoint, sample count and context were chosen from a cost benchmark on synthetic data and the paper's own numbers, before any Kronos forecast of these stocks existed. |
