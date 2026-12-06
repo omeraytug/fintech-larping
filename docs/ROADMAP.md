@@ -53,9 +53,10 @@ metric decisions are final and metric changes never require re-running models.
 
 ## M5 — Metrics + first results report
 
-- [ ] Metrics module per `V1_EXPERIMENT_SPEC.md` §5 with unit tests
-- [ ] Paired moving-block bootstrap CIs
-- [ ] Report tables + `03_baseline_results.ipynb`
+- [x] Metrics module per `V1_EXPERIMENT_SPEC.md` §5 with unit tests
+- [x] Paired moving-block bootstrap CIs
+- [x] Report tables (`make report-baselines`) + `03_baseline_results.ipynb`
+- [x] First results: `BASELINE_RESULTS.md` (nothing beats the random walk)
 
 ## M6 — MLflow experiment tracking
 

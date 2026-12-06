@@ -32,6 +32,7 @@ model-appropriate information.
 - [Data pipeline](docs/DATA.md) — ingestion, validation, tables, snapshots
 - [EDA findings](docs/EDA_FINDINGS.md) — what the data looks like and what it implies
 - [V1 experiment spec](docs/V1_EXPERIMENT_SPEC.md) — the frozen evaluation protocol
+- [Baseline results](docs/BASELINE_RESULTS.md) — naive, drift, ARIMA: the bar to beat
 
 ## Development
 
@@ -50,6 +51,7 @@ make ingest            # load market data from Yahoo Finance
 make test-integration  # tests that need the database
 make snapshot          # export the frozen snapshot experiments read
 make backtest-baselines  # run naive, drift, ARIMA walk-forward backtests
+make report-baselines    # score them (V1 spec §5); tables to data/reports/V1/
 
 make notebooks-run     # execute all notebooks top to bottom
 make notebooks-strip   # remove outputs before committing a notebook
