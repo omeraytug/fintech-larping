@@ -66,3 +66,40 @@ jobs:
 
       - name: Integration tests against PostgreSQL
         run: make test-integration
+
+  # Builds the MLflow image and starts the Compose stack exactly as a
+  # developer does (`make mlflow-up`), then talks to the real server.
+  mlflow:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v6
+
+      - name: Set up Python
+        run: uv python install 3.13
+
+      - name: Install dependencies
+        run: uv sync --dev
+
+      - name: Create .env with a throwaway password
+        run: |
+          cp .env.example .env
+          sed -i "s/^POSTGRES_PASSWORD=.*/POSTGRES_PASSWORD=$(openssl rand -hex 16)/" .env
+
+      - name: Build and start PostgreSQL + MLflow
+        run: make mlflow-up
+
+      - name: Tests against the MLflow server
+        run: make test-mlflow
+
+      - name: Server logs
+        if: failure()
+        run: docker compose logs
+
+      - name: Tear down
+        if: always()
+        run: docker compose down -v
