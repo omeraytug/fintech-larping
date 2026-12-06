@@ -13,6 +13,7 @@ import time
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from datetime import date
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
 import pandas as pd
@@ -37,6 +38,9 @@ from fintech_larper.evaluation.walk_forward import (
     refit_dates,
 )
 from fintech_larper.models.base import Forecaster
+
+if TYPE_CHECKING:
+    from fintech_larper.tracking import Tracker
 
 log = logging.getLogger(__name__)
 
@@ -120,7 +124,7 @@ class BacktestResult:
     wall_seconds: float
 
 
-def _git_sha() -> str | None:
+def current_git_sha() -> str | None:
     try:
         sha = subprocess.run(
             ["git", "rev-parse", "HEAD"], capture_output=True, text=True, check=True
@@ -220,28 +224,34 @@ def run_backtest(
     tickers: Sequence[str] = SYMBOLS,
     train_end: date = TRAIN_END,
     eval_end: date = EVAL_END,
+    tracker: "Tracker | None" = None,
 ) -> BacktestResult:
-    """Backtest one model on every ticker and store its forecasts."""
+    """Backtest one model on every ticker and store its forecasts.
+
+    With a `tracker`, the run is also logged to the `<V>-backtest` MLflow
+    experiment: params at the start, per-ticker progress, cost at the end.
+    """
     if input_version not in INPUT_COLUMNS:
         raise ValueError(f"Unknown input version {input_version!r}")
 
     probe = model_cls()
+    record = {
+        "model": probe.name,
+        "model_version": probe.version,
+        "input_version": input_version,
+        "config": probe.config(),
+        "tickers": list(tickers),
+        "snapshot_sha256": snapshot_sha256,
+        "git_sha": current_git_sha(),
+        "hardware": _hardware(),
+    }
     with engine.begin() as conn:
         run_id = conn.execute(
             insert(backtest_runs)
-            .values(
-                model=probe.name,
-                model_version=probe.version,
-                input_version=input_version,
-                config=probe.config(),
-                tickers=list(tickers),
-                snapshot_sha256=snapshot_sha256,
-                git_sha=_git_sha(),
-                hardware=_hardware(),
-                status="running",
-            )
+            .values(**record, status="running")
             .returning(backtest_runs.c.id)
         ).scalar_one()
+    ml_run = _start_tracking(tracker, run_id, record, train_end, eval_end)
 
     started = time.perf_counter()
     written = crossed = fits = 0
@@ -265,20 +275,111 @@ def run_backtest(
                 written += write_forecasts(engine, df, model, input_version, ticker)
             crossed += stats.crossed_quantiles
             fits += len(stats.fit_dates)
+            seconds = time.perf_counter() - t0
             log.info(
                 "%s %s: %d forecasts, %d fits, %.1fs",
                 model.name,
                 ticker,
                 stats.forecasts,
                 len(stats.fit_dates),
-                time.perf_counter() - t0,
+                seconds,
             )
+            if ml_run:
+                tracker.log_metrics(
+                    ml_run,
+                    {
+                        f"forecasts/{ticker}": stats.forecasts,
+                        f"fits/{ticker}": len(stats.fit_dates),
+                        f"crossed_quantiles/{ticker}": stats.crossed_quantiles,
+                        f"seconds/{ticker}": seconds,
+                    },
+                )
     except Exception as exc:
         _finish(engine, run_id, "failed", written, crossed, fits, started, str(exc))
+        if ml_run:
+            tracker.end_run(ml_run, "FAILED")
         raise
 
     wall = _finish(engine, run_id, "succeeded", written, crossed, fits, started)
+    if ml_run:
+        tracker.log_metrics(
+            ml_run,
+            {
+                "forecasts_written": written,
+                "fits": fits,
+                "crossed_quantiles": crossed,
+                "wall_seconds": wall,
+            },
+        )
+        tracker.end_run(ml_run)
     return BacktestResult(run_id, written, crossed, fits, wall)
+
+
+def _start_tracking(
+    tracker: "Tracker | None",
+    run_id: int,
+    record: dict[str, Any],
+    train_end: date,
+    eval_end: date,
+) -> str | None:
+    if tracker is None:
+        return None
+    from fintech_larper.tracking import backtest_experiment, flatten
+
+    tags = {
+        "model": record["model"],
+        "model_version": record["model_version"],
+        "input_version": record["input_version"],
+        "backtest_run_id": str(run_id),
+        "snapshot_sha256": record["snapshot_sha256"],
+        "git_sha": record["git_sha"] or "unknown",
+        "hardware": record["hardware"],
+    }
+    ml_run = tracker.start_run(
+        backtest_experiment(record["input_version"]),
+        f"{record['model']} {record['input_version']} (run {run_id})",
+        tags=tags,
+    )
+    tracker.log_params(
+        ml_run,
+        flatten(
+            {
+                "model": record["model"],
+                "model_version": record["model_version"],
+                "input_version": record["input_version"],
+                "tickers": record["tickers"],
+                "train_end": train_end.isoformat(),
+                "eval_end": eval_end.isoformat(),
+                "config": record["config"],
+            }
+        ),
+    )
+    return ml_run
+
+
+def latest_backtest(
+    engine: Engine, model: str, model_version: str, input_version: str
+) -> dict[str, Any] | None:
+    """The most recent succeeded run that wrote forecasts for this model.
+
+    Its cost covers only that run: a backtest that was interrupted and
+    resumed spreads its cost over several rows of `backtest_runs`.
+    """
+    query = (
+        select(backtest_runs)
+        .where(
+            backtest_runs.c.model == model,
+            backtest_runs.c.model_version == model_version,
+            backtest_runs.c.input_version == input_version,
+            backtest_runs.c.status == "succeeded",
+            backtest_runs.c.forecasts_written > 0,
+        )
+        .order_by(backtest_runs.c.id.desc())
+        .limit(1)
+    )
+    with engine.connect() as conn:
+        row = conn.execute(query).mappings().first()
+    return dict(row) if row else None
 
 
 def _finish(

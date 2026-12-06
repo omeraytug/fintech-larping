@@ -4,17 +4,14 @@ import pandas as pd
 import pytest
 
 from fintech_larper.data.ingest import normalize_history
-from fintech_larper.evaluation.metrics import QUANTILE_COLUMNS
 from fintech_larper.evaluation.report import (
     attach_actuals,
     build_report,
     format_report,
     save_report,
 )
-from fintech_larper.evaluation.runner import generate_forecasts, stock_frame
-from fintech_larper.evaluation.walk_forward import forecast_origins
 from fintech_larper.models.baselines import DriftForecaster, NaiveForecaster
-from tests.factories import raw_yfinance_history
+from tests.factories import in_memory_forecasts, raw_yfinance_history
 
 TICKERS = ["AAA", "BBB"]
 TRAIN_END, EVAL_END = date(2024, 3, 28), date(2024, 6, 28)
@@ -35,18 +32,9 @@ def bars() -> pd.DataFrame:
 
 @pytest.fixture(scope="module")
 def forecasts(bars) -> pd.DataFrame:
-    """What `load_forecasts` returns, generated in memory instead of the DB."""
-    frames = []
-    for cls in (NaiveForecaster, DriftForecaster):
-        for ticker in TICKERS:
-            frame = stock_frame(bars, ticker, "V1")
-            origins = forecast_origins(frame.index, TRAIN_END, EVAL_END)
-            df, _ = generate_forecasts(cls(), frame, origins)
-            q = pd.DataFrame(df.pop("quantiles").tolist(), columns=QUANTILE_COLUMNS)
-            frames.append(
-                pd.concat([df, q], axis=1).assign(model=cls.name, ticker=ticker)
-            )
-    return pd.concat(frames, ignore_index=True)
+    return in_memory_forecasts(
+        bars, [NaiveForecaster, DriftForecaster], TRAIN_END, EVAL_END
+    )
 
 
 @pytest.fixture(scope="module")

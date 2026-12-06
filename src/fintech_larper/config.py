@@ -72,6 +72,8 @@ class Settings(BaseSettings):
     postgres_port: int = 5432
     postgres_db: str = "larper"
     database_url: str | None = None
+    # Experiment tracking (M6): unset means tracking is off.
+    mlflow_tracking_uri: str | None = None
 
     @property
     def db_url(self) -> URL:

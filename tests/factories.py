@@ -52,3 +52,61 @@ def stock_frame(
 
     df = normalize_history(raw_yfinance_history(start, end, seed=seed), "TEST")
     return df.set_index("session_date")[["open", "high", "low", "close"]]
+
+
+def in_memory_forecasts(
+    bars: pd.DataFrame,
+    model_classes,
+    train_end: date,
+    eval_end: date,
+) -> pd.DataFrame:
+    """What `load_forecasts` returns, generated in memory instead of the DB."""
+    from fintech_larper.evaluation.metrics import QUANTILE_COLUMNS
+    from fintech_larper.evaluation.runner import generate_forecasts, stock_frame
+    from fintech_larper.evaluation.walk_forward import forecast_origins
+
+    frames = []
+    for cls in model_classes:
+        for ticker in bars["ticker"].unique():
+            frame = stock_frame(bars, ticker, "V1")
+            origins = forecast_origins(frame.index, train_end, eval_end)
+            df, _ = generate_forecasts(cls(), frame, origins)
+            q = pd.DataFrame(df.pop("quantiles").tolist(), columns=QUANTILE_COLUMNS)
+            frames.append(
+                pd.concat([df, q], axis=1).assign(model=cls.name, ticker=ticker)
+            )
+    return pd.concat(frames, ignore_index=True)
+
+
+class RecordingTracker:
+    """An in-memory `Tracker`: records every call instead of talking to MLflow."""
+
+    def __init__(self) -> None:
+        self.runs: dict[str, dict] = {}
+
+    def start_run(self, experiment, name, tags=None, parent_run_id=None) -> str:
+        run_id = f"run{len(self.runs)}"
+        self.runs[run_id] = {
+            "experiment": experiment,
+            "name": name,
+            "tags": dict(tags or {}),
+            "parent": parent_run_id,
+            "params": {},
+            "metrics": {},  # name -> {step: value}
+            "artifacts": [],
+            "status": "RUNNING",
+        }
+        return run_id
+
+    def log_params(self, run_id, params) -> None:
+        self.runs[run_id]["params"] |= dict(params)
+
+    def log_metrics(self, run_id, metrics, step=0) -> None:
+        for key, value in metrics.items():
+            self.runs[run_id]["metrics"].setdefault(key, {})[step] = float(value)
+
+    def log_artifacts(self, run_id, paths) -> None:
+        self.runs[run_id]["artifacts"] += list(paths)
+
+    def end_run(self, run_id, status="FINISHED") -> None:
+        self.runs[run_id]["status"] = status

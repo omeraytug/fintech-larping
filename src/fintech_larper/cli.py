@@ -20,6 +20,18 @@ def _date(value: str) -> date:
     return date.fromisoformat(value)
 
 
+def _tracker(args: argparse.Namespace):
+    """The MLflow tracker unless --no-track or MLFLOW_TRACKING_URI is unset."""
+    from fintech_larper.tracking import get_tracker
+
+    tracker = None if args.no_track else get_tracker()
+    if tracker is None:
+        print("MLflow tracking off (set MLFLOW_TRACKING_URI to turn it on).")
+    else:
+        print(f"MLflow tracking to {tracker.uri}")
+    return tracker
+
+
 def cmd_db_init(args: argparse.Namespace) -> int:
     from fintech_larper.data.db import get_engine, init_db
 
@@ -67,9 +79,16 @@ def cmd_backtest(args: argparse.Namespace) -> int:
 
     engine = get_engine()
     init_db(engine)  # creates any new tables (e.g. backtest_runs)
+    tracker = _tracker(args)
     for name in args.models:
         result = run_backtest(
-            engine, MODELS[name], bars, sha, args.input_version, args.tickers
+            engine,
+            MODELS[name],
+            bars,
+            sha,
+            args.input_version,
+            args.tickers,
+            tracker=tracker,
         )
         print(
             f"{name} {args.input_version}: run {result.run_id}, "
@@ -82,7 +101,7 @@ def cmd_backtest(args: argparse.Namespace) -> int:
 
 def cmd_report(args: argparse.Namespace) -> int:
     from fintech_larper.data.db import get_engine
-    from fintech_larper.data.snapshot import load_snapshot
+    from fintech_larper.data.snapshot import content_hash, load_snapshot
     from fintech_larper.evaluation.report import (
         attach_actuals,
         build_report,
@@ -100,8 +119,10 @@ def cmd_report(args: argparse.Namespace) -> int:
 
     expected = SNAPSHOT_SHA256 if args.snapshot == SNAPSHOT_PATH else None
     bars = load_snapshot(args.snapshot, expected)
+    sha = expected or content_hash(bars)
+    engine = get_engine()
     fc = load_forecasts(
-        get_engine(),
+        engine,
         {n: MODELS[n].version for n in names},
         args.input_version,
         args.tickers,
@@ -115,9 +136,58 @@ def cmd_report(args: argparse.Namespace) -> int:
         seed=args.seed,
     )
     print(format_report(report))
-    for path in save_report(report, args.out_dir / args.input_version):
+    written = save_report(report, args.out_dir / args.input_version)
+    for path in written:
         print(f"wrote {path}")
+
+    tracker = _tracker(args)
+    if tracker is not None:
+        parent = _track_report(tracker, engine, report, written, sha, args)
+        print(f"MLflow: logged report run {parent} ({len(names)} model runs)")
     return 0
+
+
+def _track_report(tracker, engine, report, written, snapshot_sha256, args) -> str:
+    from fintech_larper.evaluation.runner import current_git_sha, latest_backtest
+    from fintech_larper.models import MODELS
+    from fintech_larper.tracking import track_report
+
+    model_params, model_metrics = {}, {}
+    for name in report.models:
+        version = MODELS[name].version
+        run = latest_backtest(engine, name, version, report.input_version)
+        params = {"model_version": version}
+        if run is not None:
+            params |= {
+                "config": run["config"],
+                "backtest.run_id": run["id"],
+                "backtest.git_sha": run["git_sha"],
+                "backtest.hardware": run["hardware"],
+            }
+            model_metrics[name] = {
+                "backtest.wall_seconds": run["wall_seconds"],
+                "backtest.fits": run["fits"],
+                "backtest.crossed_quantiles": run["crossed_quantiles"],
+            }
+        model_params[name] = params
+
+    return track_report(
+        tracker,
+        report,
+        written,
+        run_params={
+            "baseline": report.baseline,
+            "models": report.models,
+            "tickers": list(args.tickers),
+            "bootstrap.replicates": args.reps,
+            "bootstrap.seed": args.seed,
+            "snapshot": str(args.snapshot),
+            "snapshot_sha256": snapshot_sha256,
+        },
+        model_params=model_params,
+        model_metrics=model_metrics,
+        tags={"git_sha": current_git_sha() or "unknown"},
+    )
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -149,6 +219,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--input-version", default="V1", choices=sorted(INPUT_COLUMNS))
     p.add_argument("--tickers", nargs="+", default=list(SYMBOLS))
     p.add_argument("--snapshot", type=Path, default=SNAPSHOT_PATH)
+    p.add_argument("--no-track", action="store_true", help="skip MLflow logging")
     p.set_defaults(func=cmd_backtest)
 
     p = sub.add_parser("report", help="score stored forecasts; print and save")
@@ -160,6 +231,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--reps", type=int, default=1000, help="bootstrap replicates")
     p.add_argument("--seed", type=int, default=0)
     p.add_argument("--out-dir", type=Path, default=Path("data/reports"))
+    p.add_argument("--no-track", action="store_true", help="skip MLflow logging")
     p.set_defaults(func=cmd_report)
 
     return parser

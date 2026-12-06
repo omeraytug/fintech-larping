@@ -6,9 +6,9 @@ from sqlalchemy import Engine, func, select
 
 from fintech_larper.data.ingest import normalize_history
 from fintech_larper.data.schema import backtest_runs, forecasts
-from fintech_larper.evaluation.runner import run_backtest
+from fintech_larper.evaluation.runner import latest_backtest, run_backtest
 from fintech_larper.models.baselines import ArimaForecaster, NaiveForecaster
-from tests.factories import raw_yfinance_history
+from tests.factories import RecordingTracker, raw_yfinance_history
 
 pytestmark = pytest.mark.integration
 
@@ -101,3 +101,55 @@ def test_arima_refits_on_schedule(engine: Engine, bars) -> None:
     result = backtest(engine, bars, ArimaForecaster)
     # 44 origins per ticker, refit every 20 -> 3 fits per ticker.
     assert result.fits == 3 * len(TICKERS)
+
+
+def test_backtest_is_tracked(engine: Engine, bars) -> None:
+    tracker = RecordingTracker()
+    result = run_backtest(
+        engine,
+        NaiveForecaster,
+        bars,
+        "test-sha",
+        "V1",
+        TICKERS,
+        TRAIN_END,
+        EVAL_END,
+        tracker=tracker,
+    )
+
+    (run,) = tracker.runs.values()
+    assert run["experiment"] == "V1-backtest"
+    assert run["status"] == "FINISHED"
+    assert run["tags"]["backtest_run_id"] == str(result.run_id)
+    assert run["tags"]["snapshot_sha256"] == "test-sha"
+    assert run["params"]["config.space"] == "log"
+    assert run["params"]["tickers"] == '["NVDA", "XOM"]'
+    assert run["metrics"]["forecasts_written"] == {0: result.forecasts_written}
+    assert set(run["metrics"]) >= {f"seconds/{t}" for t in TICKERS}
+
+
+def test_failed_backtest_is_tracked_as_failed(engine: Engine, bars) -> None:
+    tracker = RecordingTracker()
+    with pytest.raises(ValueError, match="No bars"):
+        run_backtest(
+            engine,
+            NaiveForecaster,
+            bars,
+            "test-sha",
+            "V1",
+            ["NVDA", "MISSING"],
+            TRAIN_END,
+            EVAL_END,
+            tracker=tracker,
+        )
+    (run,) = tracker.runs.values()
+    assert run["status"] == "FAILED"
+
+
+def test_latest_backtest(engine: Engine, bars) -> None:
+    assert latest_backtest(engine, "naive", "1", "V1") is None
+    first = backtest(engine, bars)
+    backtest(engine, bars)  # resumes: writes nothing, so it is not "latest"
+    latest = latest_backtest(engine, "naive", "1", "V1")
+    assert latest["id"] == first.run_id
+    assert latest["config"]["space"] == "log"

@@ -6,6 +6,7 @@ readme = "README.md"
 requires-python = ">=3.13"
 dependencies = [
     "exchange-calendars>=4.5",
+    "mlflow-skinny>=3.18",
     "pandas>=2.2",
     "psycopg[binary]>=3.2",
     "pyarrow>=18",
@@ -55,4 +56,5 @@ testpaths = ["tests"]
 addopts = "-ra"
 markers = [
     "integration: needs a running PostgreSQL (DATABASE_URL); run with `make test-integration`",
+    "mlflow: needs a running MLflow server (MLFLOW_TRACKING_URI); run with `make test-mlflow`",
 ]

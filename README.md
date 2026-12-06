@@ -33,6 +33,7 @@ model-appropriate information.
 - [EDA findings](docs/EDA_FINDINGS.md) — what the data looks like and what it implies
 - [V1 experiment spec](docs/V1_EXPERIMENT_SPEC.md) — the frozen evaluation protocol
 - [Baseline results](docs/BASELINE_RESULTS.md) — naive, drift, ARIMA: the bar to beat
+- [Experiment tracking](docs/TRACKING.md) — MLflow server, what each run logs
 
 ## Development
 
@@ -52,6 +53,8 @@ make test-integration  # tests that need the database
 make snapshot          # export the frozen snapshot experiments read
 make backtest-baselines  # run naive, drift, ARIMA walk-forward backtests
 make report-baselines    # score them (V1 spec §5); tables to data/reports/V1/
+make mlflow-up           # MLflow UI on http://localhost:5001 (tracking: TRACKING.md)
+make test-mlflow         # tests against the running MLflow server
 
 make notebooks-run     # execute all notebooks top to bottom
 make notebooks-strip   # remove outputs before committing a notebook
