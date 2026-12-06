@@ -10,8 +10,10 @@ from fintech_larper.data.schema import backtest_runs, forecasts
 from fintech_larper.evaluation.report import load_forecasts
 from fintech_larper.evaluation.runner import latest_backtest, run_backtest
 from fintech_larper.models.baselines import ArimaForecaster, NaiveForecaster
+from fintech_larper.models.kronos import KronosForecaster
 from fintech_larper.models.timesfm import DECILES, TimesFM3Forecaster
 from tests.factories import RecordingTracker, raw_yfinance_history
+from tests.test_kronos import FakeBackend as FakeKronosBackend
 from tests.test_timesfm import FakeBackend
 
 pytestmark = pytest.mark.integration
@@ -185,3 +187,78 @@ def test_native_levels_are_stored_and_reports_read_the_v1_levels(
     fc = load_forecasts(engine, {"timesfm3": "1"}, "V1", TICKERS)
     assert len(fc) == result.forecasts_written
     assert (fc["point"] == fc["q0.5"]).all()
+    # Shared levels hold the native value itself (no collision in the merge).
+    with engine.connect() as conn:
+        rows = conn.execute(select(forecasts.c.point, forecasts.c.quantiles)).all()
+    assert all(q["0.5"] == point for point, q in rows)
+    assert all(q["0.1"] <= q["0.2"] <= q["0.25"] <= q["0.3"] for _, q in rows)
+
+
+class FakeKronos(KronosForecaster):
+    """Kronos's levels and config with a fake backend (no torch)."""
+
+    def __init__(self) -> None:
+        super().__init__(FakeKronosBackend())
+
+    def hardware(self) -> str | None:
+        return "fake accelerator"
+
+
+def test_sample_paths_are_stored_next_to_the_quantiles(
+    engine: Engine, bars, tmp_path, monkeypatch
+) -> None:
+    import fintech_larper.evaluation.runner as runner
+
+    monkeypatch.setattr(runner, "ORIGIN_CHUNK", 10)
+    result = run_backtest(
+        engine,
+        FakeKronos,
+        bars,
+        "sha",
+        "V1",
+        TICKERS,
+        TRAIN_END,
+        EVAL_END,
+        samples_dir=tmp_path,
+    )
+
+    files = sorted(tmp_path.rglob("*.parquet"))
+    run_dir = tmp_path / "V1" / "kronos-small-v1" / f"run{result.run_id}"
+    assert files and all(run_dir in f.parents for f in files)
+    samples = pd.concat(pd.read_parquet(f) for f in files)
+    assert len(samples) == result.forecasts_written
+    assert len(samples["samples"].iloc[0]) == 200
+    with engine.connect() as conn:
+        run = conn.execute(select(backtest_runs)).one()
+    assert run.config["output"] == "samples"
+
+
+class InterruptedKronos(FakeKronos):
+    calls = 0
+
+    def predict(self, history, horizon):
+        InterruptedKronos.calls += 1
+        if InterruptedKronos.calls == 8:
+            raise KeyboardInterrupt  # Ctrl-C in the middle of a chunk
+        return super().predict(history, horizon)
+
+
+def test_interrupted_run_keeps_finished_chunks_and_resumes(
+    engine: Engine, bars, tmp_path, monkeypatch
+) -> None:
+    import fintech_larper.evaluation.runner as runner
+
+    monkeypatch.setattr(runner, "ORIGIN_CHUNK", 3)
+    args = ("sha", "V1", TICKERS, TRAIN_END, EVAL_END)
+    with pytest.raises(KeyboardInterrupt):
+        run_backtest(engine, InterruptedKronos, bars, *args, samples_dir=tmp_path)
+
+    with engine.connect() as conn:
+        first = conn.execute(select(backtest_runs)).one()
+    assert first.status == "failed" and first.error == "KeyboardInterrupt"
+    assert first.forecasts_written == count_forecasts(engine) == 2 * 3 * 20
+
+    resumed = run_backtest(engine, FakeKronos, bars, *args, samples_dir=tmp_path)
+    full = 44 * len(TICKERS) * 20
+    assert resumed.forecasts_written == full - first.forecasts_written
+    assert count_forecasts(engine) == full

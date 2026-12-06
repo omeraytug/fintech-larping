@@ -79,6 +79,14 @@ metric decisions are final and metric changes never require re-running models.
 
 ## M8 — Kronos zero-shot
 
+- [x] Review fixes from M7 (device threading, partial-run flag in the cost table, merge test)
+- [x] Kronos inference code vendored unmodified at a pinned commit (sha256-checked); `kronos` dependency group
+- [x] Sample-based models in the runner: empirical quantiles, sampled paths stored as Parquet and in MLflow
+- [x] Resumable long runs: forecasts stored every 50 origins; interrupted runs are marked failed
+- [x] `report --origins-from` for the clean period after a pretraining cutoff (`make report-v1-clean`)
+- [x] Spec: Kronos-small configuration (chosen from a synthetic-data cost benchmark), sample rule, pretraining record (committed before the run)
+- [ ] Backtest (~15 h) and results: `KRONOS_RESULTS.md`
+
 ## M9 — Kronos fine-tuned (leakage-safe)
 
 ## M10 — XGBoost + N-HiTS

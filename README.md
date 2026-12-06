@@ -58,10 +58,13 @@ make mlflow-up           # MLflow UI on http://localhost:5001 (tracking: TRACKIN
 make test-mlflow         # tests against the running MLflow server
 
 # GPU models (Linux + NVIDIA GPU; optional dependency groups, not in CI)
-uv sync --group timesfm  # torch + TimesFM-3 (a plain `uv sync` removes them)
-make test-timesfm        # tests against the real checkpoint
-make backtest-timesfm    # TimesFM-3 zero-shot backtest (downloads the checkpoint first)
+uv sync --group timesfm --group kronos  # torch, TimesFM-3, Kronos (a plain `uv sync` removes them)
+make test-timesfm        # tests against the real TimesFM-3 checkpoint
+make test-kronos         # tests against the real Kronos-small checkpoint
+make backtest-timesfm    # TimesFM-3 zero-shot backtest (~14 min on an RTX 4080 SUPER)
+make backtest-kronos     # Kronos-small zero-shot backtest (~15 h; resumable)
 make report-v1           # every V1 model next to the baselines, with cost
+make report-v1-clean     # the same, only origins after Kronos's pretraining cutoff
 
 make notebooks-run     # execute all notebooks top to bottom
 make notebooks-strip   # remove outputs before committing a notebook
