@@ -32,6 +32,16 @@ notebooks = [
     "scipy>=1.18.1",
     "statsmodels>=0.15.0",
 ]
+# GPU models (M7+). Not default groups: the Mac and CI never install them.
+# Every torch-based model group includes `torch`, so they share one pin.
+# PyPI's Linux torch wheels are CUDA builds (CUDA 13 for torch 2.15).
+torch = [
+    "torch>=2.6",
+]
+timesfm = [
+    { include-group = "torch" },
+    "timesfm[torch]==3.0.2",
+]
 
 [tool.uv]
 default-groups = ["dev", "notebooks"]
@@ -57,4 +67,5 @@ addopts = "-ra"
 markers = [
     "integration: needs a running PostgreSQL (DATABASE_URL); run with `make test-integration`",
     "mlflow: needs a running MLflow server (MLFLOW_TRACKING_URI); run with `make test-mlflow`",
+    "timesfm: needs the timesfm group and the checkpoint; run with `make test-timesfm`",
 ]
