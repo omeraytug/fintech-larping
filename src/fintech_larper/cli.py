@@ -105,10 +105,12 @@ def cmd_report(args: argparse.Namespace) -> int:
     from fintech_larper.evaluation.report import (
         attach_actuals,
         build_report,
+        cost_table,
         format_report,
         load_forecasts,
         save_report,
     )
+    from fintech_larper.evaluation.runner import latest_backtest
     from fintech_larper.models import MODELS
 
     names = list(dict.fromkeys([args.baseline, *args.models]))  # baseline first
@@ -135,6 +137,11 @@ def cmd_report(args: argparse.Namespace) -> int:
         reps=args.reps,
         seed=args.seed,
     )
+    runs = {
+        n: latest_backtest(engine, n, MODELS[n].version, args.input_version)
+        for n in names
+    }
+    report.cost = cost_table(runs)
     print(format_report(report))
     written = save_report(report, args.out_dir / args.input_version)
     for path in written:
@@ -142,20 +149,20 @@ def cmd_report(args: argparse.Namespace) -> int:
 
     tracker = _tracker(args)
     if tracker is not None:
-        parent = _track_report(tracker, engine, report, written, sha, args)
+        parent = _track_report(tracker, runs, report, written, sha, args)
         print(f"MLflow: logged report run {parent} ({len(names)} model runs)")
     return 0
 
 
-def _track_report(tracker, engine, report, written, snapshot_sha256, args) -> str:
-    from fintech_larper.evaluation.runner import current_git_sha, latest_backtest
+def _track_report(tracker, runs, report, written, snapshot_sha256, args) -> str:
+    from fintech_larper.evaluation.runner import current_git_sha
     from fintech_larper.models import MODELS
     from fintech_larper.tracking import track_report
 
     model_params, model_metrics = {}, {}
     for name in report.models:
         version = MODELS[name].version
-        run = latest_backtest(engine, name, version, report.input_version)
+        run = runs[name]
         params = {"model_version": version}
         if run is not None:
             params |= {

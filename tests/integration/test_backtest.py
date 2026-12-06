@@ -4,11 +4,15 @@ import pandas as pd
 import pytest
 from sqlalchemy import Engine, func, select
 
+from fintech_larper.config import QUANTILES
 from fintech_larper.data.ingest import normalize_history
 from fintech_larper.data.schema import backtest_runs, forecasts
+from fintech_larper.evaluation.report import load_forecasts
 from fintech_larper.evaluation.runner import latest_backtest, run_backtest
 from fintech_larper.models.baselines import ArimaForecaster, NaiveForecaster
+from fintech_larper.models.timesfm import DECILES, TimesFM3Forecaster
 from tests.factories import RecordingTracker, raw_yfinance_history
+from tests.test_timesfm import FakeBackend
 
 pytestmark = pytest.mark.integration
 
@@ -153,3 +157,31 @@ def test_latest_backtest(engine: Engine, bars) -> None:
     latest = latest_backtest(engine, "naive", "1", "V1")
     assert latest["id"] == first.run_id
     assert latest["config"]["space"] == "log"
+
+
+class FakeTimesFM(TimesFM3Forecaster):
+    """TimesFM-3's levels and config with a fake backend (no torch)."""
+
+    def __init__(self) -> None:
+        super().__init__(FakeBackend())
+
+    def hardware(self) -> str | None:
+        return "fake accelerator"
+
+
+def test_native_levels_are_stored_and_reports_read_the_v1_levels(
+    engine: Engine, bars
+) -> None:
+    result = backtest(engine, bars, FakeTimesFM)
+
+    with engine.connect() as conn:
+        run = conn.execute(select(backtest_runs)).one()
+        stored = conn.execute(select(forecasts.c.quantiles).limit(1)).scalar_one()
+    assert run.config["native_levels"] == list(DECILES)
+    assert run.hardware.endswith("| fake accelerator")
+    # One map with the V1 levels and the native deciles; shared levels agree.
+    assert set(stored) == {f"{q:g}" for q in (*QUANTILES, *DECILES)}
+
+    fc = load_forecasts(engine, {"timesfm3": "1"}, "V1", TICKERS)
+    assert len(fc) == result.forecasts_written
+    assert (fc["point"] == fc["q0.5"]).all()

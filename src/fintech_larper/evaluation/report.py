@@ -8,6 +8,7 @@ here, so changing a metric never means re-running a model.
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 import pandas as pd
@@ -110,6 +111,31 @@ class Report:
     summary: pd.DataFrame  # summarize(): model × ticker × horizon
     skill: pd.DataFrame  # relative MAE / CRPS with bootstrap CIs
     by_year: pd.DataFrame  # relative MAE / CRPS per target year
+    # Backtest cost per model (spec §6), from `backtest_runs`; see cost_table.
+    cost: pd.DataFrame | None = None
+
+
+COST_COLUMNS = ["forecasts", "fits", "wall_seconds", "hardware", "backtest_run"]
+
+
+def cost_table(runs: Mapping[str, Mapping[str, Any] | None]) -> pd.DataFrame:
+    """One row per model from its latest backtest that wrote forecasts
+    (`runner.latest_backtest`). A resumed backtest's row covers only the
+    forecasts that run wrote, which the `forecasts` column shows."""
+    rows = {
+        model: {
+            "forecasts": run["forecasts_written"],
+            "fits": run["fits"],
+            "wall_seconds": run["wall_seconds"],
+            "hardware": run["hardware"],
+            "backtest_run": run["id"],
+        }
+        for model, run in runs.items()
+        if run is not None
+    }
+    table = pd.DataFrame.from_dict(rows, orient="index", columns=COST_COLUMNS)
+    table.index.name = "model"
+    return table
 
 
 def relative_by_year(scored: pd.DataFrame, metric: str, baseline: str) -> pd.DataFrame:
@@ -253,6 +279,15 @@ def format_report(report: Report) -> str:
         "== Relative MAE / CRPS by target year (all horizons) ==",
         year.to_string(**fmt),
     ]
+    if report.cost is not None and not report.cost.empty:
+        cost = report.cost.drop(columns="hardware")
+        machines = "\n".join(
+            f"  {model}: {hw}" for model, hw in report.cost["hardware"].items()
+        )
+        sections += [
+            "== Cost (latest backtest per model; wall time in seconds) ==",
+            cost.to_string(float_format="{:.1f}".format) + "\n\nhardware:\n" + machines,
+        ]
     return "\n\n".join(sections) + "\n"
 
 
@@ -265,6 +300,8 @@ def save_report(report: Report, out_dir: Path) -> list[Path]:
         "by_year.csv": lambda p: report.by_year.to_csv(p),
         "report.txt": lambda p: p.write_text(format_report(report)),
     }
+    if report.cost is not None:
+        paths["cost.csv"] = lambda p: report.cost.to_csv(p)
     written = []
     for name, write in paths.items():
         path = out_dir / name

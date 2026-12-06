@@ -73,6 +73,36 @@ A model refit at origin `r` trains only on rows with `session_date ≤ r`.
 - Each model gets one configuration per input version. Picking the best of
   several configurations by their 2022–2026 results is not allowed; that
   would be tuning on the test set.
+- **Zero-shot foundation models** (TimesFM-3, Kronos zero-shot) are not tuned
+  at all. Their configuration is fixed in advance, without looking at any
+  data:
+  - The pinned checkpoint, with the inference settings the authors use in
+    their own published evaluation.
+  - Context: all history up to the origin. It is cut to the most recent
+    rows only where it exceeds the model's documented maximum context.
+  - The input representation chosen on modeling grounds and stated before
+    the run.
+  - Any input or library setting that deviates from the authors' defaults
+    is recorded with its reason.
+- **TimesFM-3 (V1), fixed 2026-12-06 before any run:**
+  - Checkpoint `google/timesfm-3.0-pytorch` at revision `297aa8f8`, with the
+    `timesfm` 3.0.2 library.
+  - Input: the **close only**, as one series, in **log price**. This is the
+    same information the baselines use, so the comparison isolates the
+    model. Log price also keeps variance stable across NVDA's ~290-fold
+    price rise ($0.81 → $233.95 over the snapshot). Open/high/low as covariates would add mostly the intraday
+    range; that variant is left for a separately named model, declared
+    before it is run.
+  - Context: the full expanding history, 1,511 → 2,683 sessions. This is
+    below the model's 15,360 maximum, so nothing is cut.
+  - Settings from the authors' benchmark evaluator: symmetric averaging on
+    (the series and its negation are forecast and averaged), no
+    z-normalisation.
+  - Deviations:
+    - **No clamping to non-negative values.** Log prices can be negative:
+      NVDA's split-adjusted 2016 close is below $1.
+    - **The library's quantile sorting is off.** The runner sorts the
+      quantiles and counts crossings, as for every other model.
 
 ## 4. Forecast output (every model)
 
@@ -92,12 +122,34 @@ All of it is stored in the `forecasts` table: `point` plus `quantiles` (JSONB).
   question. Conformal recalibration is a possible later experiment.
 - **Sources of quantiles:**
   - Naive, drift, ARIMA: their analytic (Gaussian) intervals.
-  - TimesFM: its quantile head.
+  - TimesFM: its quantile head (deciles 0.1 … 0.9), mapped to the 9 levels
+    as described below.
   - Kronos: empirical quantiles of its sampled trajectories.
   - XGBoost: quantile regression.
   - N-HiTS: multi-quantile loss.
 - **Quantile crossing:** quantiles must be non-decreasing in `τ`. Crossed
   outputs are sorted, and the count is logged per run.
+- **Models whose native levels differ from the 9 levels** (e.g. TimesFM-3,
+  whose head emits fixed deciles) are mapped with one rule, the same for
+  every such model:
+  - Work in log price, `ln q̂_τ`, so every mapped quantile stays a positive
+    price.
+  - Native levels are kept unchanged.
+  - Between native levels, interpolate linearly in the normal score
+    `Φ⁻¹(τ)`. Beyond the outermost native level on each side, extrapolate
+    with the slope of the outermost segment on that side (e.g. 0.1–0.2 for
+    the lower tail).
+  - If the native quantiles are Gaussian, the rule reproduces Gaussian
+    quantiles exactly. It keeps the model's own asymmetry. It adds no
+    parameter.
+  - Levels outside the native range are not the model's own: for TimesFM-3
+    the 95% interval, the tail exceedances, and 4 of the 9 CRPS levels partly
+    reflect this rule. Results say so, and its 80% interval (0.1 / 0.9) is
+    the cleanest read of its calibration.
+  - The native quantiles are stored too, in the same `quantiles` map, with
+    the native levels recorded in the run's config. Changing the rule later
+    therefore never requires re-running the model.
+  - Crossings are counted on the native output, before the mapping.
 
 ## 5. Metrics
 
@@ -192,6 +244,22 @@ Every model, for each input version:
 | EDA looked at the evaluation period | Only for the price-scale analysis that informed the *metric* choice. Nothing model-related (documented in `EDA_FINDINGS.md`). |
 | Data available after the close | Forecasts are made after the close of `t`; using `close(t)` is legitimate. |
 
+**Documented pretraining data** (sources checked 2026-12-06):
+
+- **TimesFM-3.** The model card lists the pretraining data:
+  - GiftEvalPretrain, minus its fev-bench overlap. None of its 154 subsets
+    is a stock-price dataset. The finance-adjacent ones are bitcoin,
+    FRED-MD macro series, and the anonymous M1/M3 competition series.
+  - Wikipedia pageviews up to Nov 2023.
+  - Google Trends up to the end of 2022.
+  - Unspecified synthetic and augmented data.
+
+  No equity prices are documented. The latest documented cutoff is Nov 2023,
+  so the per-year results (§5.3) give the required before/after view: target
+  years 2024–2026 come after every documented cutoff. The blog post's
+  "more than 1 trillion time points" is not broken down further, so the
+  unspecified augmented data remains a residual risk.
+
 ## 8. Run record
 
 Each run stores:
@@ -202,7 +270,7 @@ Each run stores:
 - code version (git SHA)
 - refit dates
 - crossed-quantile count
-- wall-clock time and hardware
+- wall-clock time and hardware (CPU model; for GPU models also the GPU, CUDA and torch versions)
 
 This lives in the database for now, and in MLflow from M6.
 
@@ -213,3 +281,4 @@ This lives in the database for now, and in MLflow from M6.
 | 2026-12-05 | Initial specification | M3 decisions #10–#12 |
 | 2026-12-05 | Clarified §4: naive, drift, and ARIMA model the **log** close (statsforecast), so their Gaussian intervals are log-normal in price space and the naive median is exactly `P_t`. No change to protocol. | In price space a variance estimated over 2016–2026 mixes very different price levels (e.g. NVDA), making intervals meaningless. |
 | 2026-12-06 | Clarified §5.3 as implemented in M5, with no change to the protocol: **(1)** "averaged over h = 1 … 20" means a metric's mean over all 20 horizons per origin, then over origins. **(2)** Bootstrap blocks start uniformly in `[0, n − 20]` (non-circular) and are concatenated and truncated to `n` origins. **(3)** "Per calendar year" means the year of the **target** date, so 2022–2026 are all clean years. | The spec did not pin these details down. |
+| 2026-12-06 | M7, before any TimesFM-3 run: **(1)** §3 fixes the configuration of zero-shot foundation models in advance (no tuning) and records the TimesFM-3 V1 configuration. **(2)** §4 adds one rule for models whose native quantile levels differ from the 9 levels, and states that native quantiles are stored. **(3)** §7 records TimesFM-3's documented pretraining data. **(4)** §8 hardware includes the GPU for GPU models. | TimesFM-3's quantile head emits fixed deciles (0.1 … 0.9), so 0.025 / 0.05 / 0.95 / 0.975 do not exist natively and 0.25 / 0.75 are not native; the protocol must say how they are produced before results exist. Kronos zero-shot (M8) faces the same configuration question, so the rule is written once. |

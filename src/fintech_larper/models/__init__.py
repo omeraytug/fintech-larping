@@ -6,9 +6,16 @@ from fintech_larper.models.baselines import (
     DriftForecaster,
     NaiveForecaster,
 )
+from fintech_larper.models.timesfm import TimesFM3Forecaster
 
 MODELS: dict[str, type[Forecaster]] = {
-    cls.name: cls for cls in (NaiveForecaster, DriftForecaster, ArimaForecaster)
+    cls.name: cls
+    for cls in (
+        NaiveForecaster,
+        DriftForecaster,
+        ArimaForecaster,
+        TimesFM3Forecaster,
+    )
 }
 
 __all__ = ["MODELS", "Forecaster"]
