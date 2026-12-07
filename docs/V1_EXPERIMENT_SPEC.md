@@ -151,6 +151,77 @@ A model refit at origin `r` trains only on rows with `session_date ≤ r`.
       sets Monte-Carlo precision. Under a Gaussian approximation, quantile
       noise inflates the 9-level CRPS by about 2.3% at N = 100 and 1.2% at
       N = 200, a handicap for Kronos that results must state.
+- **Kronos fine-tuned (V1), fixed 2026-12-07 before any fine-tuning:**
+  - Named `kronos-base-ft`. It starts from the zero-shot model's code,
+    checkpoint and tokenizer (same revisions). **Inference is identical to
+    Kronos zero-shot**: the last 40 sessions, T = 1, top-p = 1, 200 paths,
+    XNYS dates, seed from the context. Fine-tuning is the only difference.
+  - **One shared model per refit**, trained on all five stocks together:
+    5 fine-tunes, at the refit dates above. Each starts **from the
+    pretrained weights**, so refits never build on each other.
+  - **Trained: every predictor parameter** (no LoRA). The tokenizer is
+    frozen, so tokens mean what they mean in zero-shot.
+  - **Training samples:** every 60-session window of a stock (40 context
+    sessions + the next 20) whose last session is ≤ the refit date, with
+    history from 2016-01-04. The inputs are the ones inference sees: OHLC,
+    volume and amount zero-filled, calendar features from the sessions'
+    dates.
+  - **Normalization:** each window is z-scored with the mean and std of its
+    40 context sessions only (the predictor's own formula), and clipped at
+    ±5. The 20 following sessions use the same statistics.
+  - **Loss:** the authors' loss (paper eq. 7–8: the mean cross-entropy of
+    the coarse and the fine sub-token, the fine one conditioned on a
+    sampled coarse one), counted **only at the 20 forecast positions**:
+    each of sessions `t+1 … t+20` predicted from all earlier sessions of
+    its window. This is the task inference performs. Context positions
+    carry no loss.
+  - **Optimization**, from the authors' `finetune/train_predictor.py`:
+    - AdamW, β = 0.9 / 0.95, weight decay 0.1;
+    - PyTorch's OneCycleLR over the total steps, `pct_start` 0.03,
+      `div_factor` 10, other arguments at their defaults (so, as in the
+      authors' runs, it also cycles AdamW's β1 between 0.85 and 0.95);
+    - gradient-norm clip 3.0;
+    - batches of 50 windows, drawn uniformly with replacement from the
+      windows of all five stocks;
+    - the checkpoint's dropout, active while training;
+    - fp32, seed 0.
+  - **Learning rate and number of steps**, chosen by an inner validation on
+    data ≤ 2021-12-31:
+    - Training windows end on or before 2020-06-30. Validation windows
+      have all 20 forecast sessions in 2020-07-01 → 2021-12-31; their
+      context may start earlier.
+    - Grid: learning rate {1e-6, 1e-5, 4e-5} × total steps {500, 1000,
+      2000, 4000}, 12 fine-tunes from the pretrained weights. The learning
+      rates span the authors' two recipes (`finetune_csv/` 1e-6,
+      `finetune/` 4e-5).
+    - Criterion: the loss above over every validation window, with dropout
+      off and a fixed seed for the sampled coarse sub-token. The lowest
+      wins; ties at 4 decimals go to fewer steps, then the lower rate.
+    - Reported alongside: the pretrained weights' validation loss (a
+      reference, not a candidate), and the selected configuration
+      retrained with seeds 1 and 2. If the seed spread is wider than the
+      gap to the runner-up, the results say the selection is within
+      noise. Neither changes the selection.
+    - The selected values are recorded in the changelog before any refit
+      is trained. Every refit then trains for exactly that many steps,
+      with no validation and no early stopping.
+  - Deviations from the authors' fine-tuning recipe:
+    - **40 + 20 sessions instead of 90 + 10:** the inference setting
+      above.
+    - **Loss at forecast positions only** (theirs: every position).
+      Context positions are normalized with statistics of their own
+      window, the setting suspected of teaching the pull toward the mean
+      (changelog, "M8 amendment"); §5.4 measures whether fine-tuning
+      changes it.
+    - **No tokenizer fine-tuning** (theirs: tokenizer first).
+    - **Fixed steps instead of keeping the best epoch** by a validation
+      loss, which at a refit would need validation data after the
+      training data.
+  - Each refit's weights are stored with their sha256; the training curve
+    and timing are logged with the run. Training time counts in the cost
+    (§6).
+  - Fine-tuning cannot remove what the pretrained weights saw: the
+    origins-from-2024-07-01 headline (§7) applies unchanged.
 
 ## 4. Forecast output (every model)
 
@@ -390,3 +461,4 @@ This lives in the database for now, and in MLflow from M6.
 | 2026-12-06 | M8, before any Kronos run on real data: **(1)** §3 records the Kronos zero-shot V1 configuration (Kronos-small, OHLC, 512-session context, T = 1 / top-p = 1, 200 paths, XNYS dates) and its deviations from the paper. **(2)** §4 adds the rule for sample-based models: empirical quantiles, stored paths, non-positive samples counted. **(3)** §7 records Kronos's pretraining data and makes origins on or after 2024-07-01 its headline period, with every model scored on the same origins. | Kronos returns sampled paths, not quantiles, and its pretraining overlaps 2022–mid-2024 for US stocks. The checkpoint, sample count and context were chosen from a cost benchmark on synthetic data and the paper's own numbers, before any Kronos forecast of these stocks existed. |
 | 2026-12-06 | **M8 amendment, after the first Kronos run failed.** **(1)** §3's zero-shot context rule becomes: the authors' published daily lookback from their forecasting evaluation, else all history up to the documented maximum. TimesFM-3 is unchanged: its authors' benchmark runners pass all history and publish no daily lookback (verified in their code). **(2)** Kronos's context becomes the last **40** sessions (paper Table 8), replacing 512. **(3)** The checkpoint becomes **Kronos-base** (revision `2b554741`), replacing Kronos-small; the model is named `kronos-base`. T = 1 / top-p = 1, 200 paths, OHLC input and XNYS dates are unchanged. The abandoned `kronos-small` run (backtest run 5, 300 NVDA origins, status `failed`) stays in the database. Its forecasts are never scored or reported. | Run 5 (Kronos-small, 512 sessions) stopped at NVDA origin 2023-04-11: the 2.5% quantile at h = 20 was ≤ 0, which the runner rejects because metrics take logs. A diagnostic looked only at forecast shapes, never at realized prices or scores. It showed that the failure was systematic. With 256–512-session contexts, Kronos pulls the price toward the context mean. Examples: NVDA's 20-day median at 0.5–0.66× the last close; XOM's at 0.70×; a 1-day median of 0.86–0.93× at 256–400 sessions. This held for every seed, for both sampling settings, and with real volume added. It did not happen on synthetic random walks. It is not a context-handling or numerical fault: 256–400-session contexts never reach the predictor's sliding window but are already biased at h = 1, and the inputs are finite and inside the ±5 clip. Synthetic trending series reproduce it in both checkpoints, without market data. In these tests the pull acted toward the context mean in z-score space. Its direction followed the sign of the last price's z-score within the context. Its size in price grew with the context's price range, so a long context on a trending stock turned it into a large move, with tails below zero. Why the model behaves this way is not established. With 40 sessions the forecasts are well-formed. The pull shrinks but is not removed. Mean reversion is not in itself an error, so §5.4 measures it against realized moves. The rule now follows the authors' evaluation setting instead of the capacity limit. Kronos-small had been chosen only because Kronos-base cost ~49 h at 512 sessions; at 40 sessions it costs ~5 h, so the largest released checkpoint is used. 40 was chosen from the paper, not from comparing contexts; no context was picked by its results. |
 | 2026-12-06 | M8, before any Kronos-base run: §5.4 adds a secondary diagnostic, the slope of each model's predicted move on the last price's z-score over 40 sessions, next to the realized slope. | The amendment diagnostic found that Kronos pulls toward the context mean. Whether that helps or hurts is an empirical question, so its measurement is fixed before results exist. It ranks nothing. |
+| 2026-12-07 | M9, before any fine-tuning or inner validation: §3 records the Kronos fine-tuned V1 configuration: one shared model per refit trained from the pretrained Kronos-base weights on all five stocks; predictor only, tokenizer frozen; 40 + 20-session windows normalized by their context, loss at the 20 forecast positions only; the authors' optimizer; learning rate and steps from a pre-registered 12-point inner-validation grid on data ≤ 2021-12-31; inference identical to Kronos zero-shot. | The authors' two fine-tuning pipelines disagree on normalization (#227 fixed in `finetune/`, still present in `finetune_csv/`) and on the learning rate (4e-5 vs 1e-6), and neither trains on the task inference performs. The objective is the one inference uses, and the grid spans both learning rates, so neither recipe is preferred by its results. |
