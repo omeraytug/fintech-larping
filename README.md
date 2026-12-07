@@ -34,6 +34,7 @@ model-appropriate information.
 - [V1 experiment spec](docs/V1_EXPERIMENT_SPEC.md) — the frozen evaluation protocol
 - [Baseline results](docs/BASELINE_RESULTS.md) — naive, drift, ARIMA: the bar to beat
 - [TimesFM-3 results](docs/TIMESFM3_RESULTS.md) — zero-shot foundation model vs the baselines
+- [Kronos-base results](docs/KRONOS_RESULTS.md) — zero-shot candlestick foundation model; worst V1 model (strong pull toward the recent mean, intervals too narrow)
 - [Experiment tracking](docs/TRACKING.md) — MLflow server, what each run logs
 
 ## Development

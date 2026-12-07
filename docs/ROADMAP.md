@@ -86,7 +86,8 @@ metric decisions are final and metric changes never require re-running models.
 - [x] `report --origins-from` for the clean period after a pretraining cutoff (`make report-v1-clean`)
 - [x] Spec: Kronos zero-shot configuration, sample rule, pretraining record (committed before the run)
 - [x] Spec amendment after the first run failed: authors' daily lookback (40 bars) instead of the 512 capacity limit, Kronos-base instead of small
-- [ ] Backtest (~5 h) and results: `KRONOS_RESULTS.md`, including the spec §5.4 pull-toward-the-mean diagnostic for every model
+- [x] Spec §5.4 pull-toward-the-mean diagnostic in `report` for every model (`pull.csv`)
+- [x] Backtest (run 6), results and leakage review: `KRONOS_RESULTS.md` (worse than naive everywhere; a pull toward the 40-session mean ~9× the realized one, intervals far too narrow)
 
 ## M9 — Kronos fine-tuned (leakage-safe)
 
