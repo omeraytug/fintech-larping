@@ -11,7 +11,7 @@ import platform
 import re
 import subprocess
 import time
-from collections.abc import Iterator, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import date
 from pathlib import Path
@@ -91,6 +91,7 @@ def iter_forecasts(
     horizon: int = MAX_HORIZON,
     skip: frozenset[pd.Timestamp] = frozenset(),
     chunk: int | None = None,
+    pool: Mapping[str, pd.DataFrame] | None = None,
 ) -> Iterator[tuple[pd.DataFrame, GenerationStats]]:
     """Run `model` over `origins` for one stock, yielding the forecasts of
     every `chunk` predicted origins (all at once if None). The model keeps
@@ -101,11 +102,17 @@ def iter_forecasts(
     still computed from the full origin list, so a resumed run refits at the
     same dates as an uninterrupted one.
 
+    A `pooled` model is fit on every frame in `pool` (one per stock, this
+    one included), each cut at the refit date by the runner, never by the
+    model.
+
     Validation and the crossed-quantile count apply to the model's native
     output. A model with other native levels gets a `native` column too:
     its sorted native quantiles, before the spec §4 mapping. A sample-based
     model gets a `samples` column: the sampled prices at that horizon.
     """
+    if model.pooled and pool is None:
+        raise ValueError(f"{model.name} is pooled: pass every stock's frame")
     refits = refit_dates(origins, model.refit_every)
     levels = tuple(model.native_levels)
     sampled = model.output == "samples"
@@ -119,7 +126,12 @@ def iter_forecasts(
     for window in iter_windows(frame, todo, horizon):
         refit_at = latest_refit(refits, window.origin)
         if refit_at != fitted_at:
-            model.fit(history_until(frame, refit_at))
+            if model.pooled:
+                model.fit_pooled(
+                    {t: history_until(f, refit_at) for t, f in pool.items()}
+                )
+            else:
+                model.fit(history_until(frame, refit_at))
             fitted_at = refit_at
             stats.fit_dates.append(refit_at)
 
@@ -168,10 +180,11 @@ def generate_forecasts(
     origins: pd.DatetimeIndex,
     horizon: int = MAX_HORIZON,
     skip: frozenset[pd.Timestamp] = frozenset(),
+    pool: Mapping[str, pd.DataFrame] | None = None,
 ) -> tuple[pd.DataFrame, GenerationStats]:
     """All forecasts of `iter_forecasts` in one frame (no database)."""
     frames, stats = [], GenerationStats()
-    for df, part in iter_forecasts(model, frame, origins, horizon, skip):
+    for df, part in iter_forecasts(model, frame, origins, horizon, skip, pool=pool):
         frames.append(df)
         stats.add(part)
     return (pd.concat(frames, ignore_index=True) if frames else pd.DataFrame()), stats
@@ -385,7 +398,8 @@ def run_backtest(
     With a `tracker`, the run is also logged to the `<V>-backtest` MLflow
     experiment: params at the start, per-ticker progress, cost at the end.
     A sample-based model's paths go to Parquet files under `samples_dir`
-    (and to MLflow as artifacts).
+    (and to MLflow as artifacts). A `pooled` model is fit on every ticker of
+    the run at each refit date, whichever ticker it is forecasting.
     """
     if input_version not in INPUT_COLUMNS:
         raise ValueError(f"Unknown input version {input_version!r}")
@@ -412,9 +426,11 @@ def run_backtest(
     started = time.perf_counter()
     written = crossed = fits = nonpositive = 0
     sample_files: list[Path] = []
+    fit_files: list[Path] = []
     try:
+        frames = {t: stock_frame(bars, t, input_version) for t in tickers}
         for ticker in tickers:
-            frame = stock_frame(bars, ticker, input_version)
+            frame = frames[ticker]
             origins = forecast_origins(frame.index, train_end, eval_end)
             model = model_cls()  # fresh state per stock
             skip = stored_origins(engine, model, input_version, ticker)
@@ -429,7 +445,12 @@ def run_backtest(
             t0 = time.perf_counter()
             stats = GenerationStats()
             chunks = iter_forecasts(
-                model, frame, origins, skip=skip, chunk=ORIGIN_CHUNK
+                model,
+                frame,
+                origins,
+                skip=skip,
+                chunk=ORIGIN_CHUNK,
+                pool=frames if model.pooled else None,
             )
             for df, part in chunks:
                 # Stored as soon as each chunk is done, so an interrupted run
@@ -454,6 +475,7 @@ def run_backtest(
                     "%s %s: %d forecasts so far", model.name, ticker, stats.forecasts
                 )
             seconds = time.perf_counter() - t0
+            fit_files += [p for p in model.artifacts() if p not in fit_files]
             log.info(
                 "%s %s: %d forecasts, %d fits, %.1fs",
                 model.name,
@@ -496,8 +518,8 @@ def run_backtest(
             }
             | ({"nonpositive_samples": nonpositive} if sample_files else {}),
         )
-        if sample_files:
-            tracker.log_artifacts(ml_run, sample_files)
+        if sample_files or fit_files:
+            tracker.log_artifacts(ml_run, sample_files + fit_files)
         tracker.end_run(ml_run)
     if nonpositive:
         log.warning("%s: %d sampled prices <= 0 (kept)", probe.name, nonpositive)
