@@ -28,6 +28,7 @@ from fintech_larper.evaluation.metrics import (
     score,
     summarize,
 )
+from fintech_larper.evaluation.pull import REALIZED
 
 REPORT_HORIZONS = (1, 5, 20, ALL_HORIZONS)  # spec §5.3
 
@@ -116,6 +117,8 @@ class Report:
     # Only origins on or after this date were scored (e.g. after a model's
     # pretraining cutoff, spec §7); None = all origins.
     origins_from: str | None = None
+    # Pull toward the recent mean (spec §5.4), see pull.pull_table.
+    pull: pd.DataFrame | None = None
 
 
 COST_COLUMNS = [
@@ -268,6 +271,24 @@ def across_stocks(report: Report) -> pd.DataFrame:
     return table
 
 
+def pull_tables(report: Report) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """Slopes with intervals, and Spearman correlations: rows (model,
+    ticker), realized moves first; columns h1 / h5 / h20."""
+    pull = report.pull
+    order = [REALIZED, *(m for m in report.models if m in set(pull["model"]))]
+    cells = pull.assign(
+        cell=[f"{r.slope:+.3f} [{r.lo:+.3f}, {r.hi:+.3f}]" for r in pull.itertuples()]
+    )
+
+    def table(values: str) -> pd.DataFrame:
+        t = cells.pivot(index=["model", "ticker"], columns="horizon", values=values)
+        t = t.loc[order]
+        t.columns = [horizon_label(h) for h in t.columns]
+        return t
+
+    return table("cell"), table("spearman")
+
+
 def format_report(report: Report) -> str:
     fmt = {"float_format": "{:.3f}".format}
     acc = across_stocks(report)
@@ -298,6 +319,16 @@ def format_report(report: Report) -> str:
         "== Relative MAE / CRPS by target year (all horizons) ==",
         year.to_string(**fmt),
     ]
+    if report.pull is not None:
+        slopes, rho = pull_tables(report)
+        sections += [
+            "== Pull toward the 40-session mean (spec §5.4; describes, ranks "
+            "nothing): OLS slope of the move on z, log % per unit z; "
+            "realized = the benchmark; ALL = mean of the stocks ==",
+            slopes.to_string(),
+            "== Spearman correlation of the move with z ==",
+            rho.to_string(**fmt),
+        ]
     if report.cost is not None and not report.cost.empty:
         cost = report.cost.drop(columns="hardware")
         machines = "\n".join(
@@ -320,6 +351,8 @@ def save_report(report: Report, out_dir: Path) -> list[Path]:
         "by_year.csv": lambda p: report.by_year.to_csv(p),
         "report.txt": lambda p: p.write_text(format_report(report)),
     }
+    if report.pull is not None:
+        paths["pull.csv"] = lambda p: report.pull.to_csv(p, index=False)
     if report.cost is not None:
         paths["cost.csv"] = lambda p: report.cost.to_csv(p)
     written = []

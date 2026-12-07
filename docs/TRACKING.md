@@ -42,7 +42,7 @@ There are two experiments per input version.
 - **Parent:**
   - params: baseline, models, tickers, bootstrap settings, snapshot and its hash, `origins_from` (`all`, or the first scored origin for a `--origins-from` report such as `make report-v1-clean`)
   - tags: the git SHA of the metrics code
-  - artifacts: `report.txt`, `summary.csv`, `relative_skill.csv`, `by_year.csv`, `cost.csv` (wall time, fits and hardware of each model's latest backtest)
+  - artifacts: `report.txt`, `summary.csv`, `relative_skill.csv`, `by_year.csv`, `pull.csv` (the spec §5.4 pull-toward-the-mean slopes), `cost.csv` (wall time, fits and hardware of each model's latest backtest)
 - **Child (per model):**
   - params: model version, config, and the backtest run that produced the forecasts
   - relative skill vs naive (geometric mean across stocks), with the 95% bootstrap interval: `rel_mae/h1`, `rel_mae_lo/h1`, `rel_mae_hi/h1`, `rel_crps/…`, for `h1`, `h5`, `h20` and `h1-20`

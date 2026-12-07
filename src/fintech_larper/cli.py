@@ -104,6 +104,7 @@ def cmd_report(args: argparse.Namespace) -> int:
 
     from fintech_larper.data.db import get_engine
     from fintech_larper.data.snapshot import content_hash, load_snapshot
+    from fintech_larper.evaluation.pull import pull_table
     from fintech_larper.evaluation.report import (
         attach_actuals,
         build_report,
@@ -141,14 +142,16 @@ def cmd_report(args: argparse.Namespace) -> int:
             print(f"no forecasts with origins from {args.origins_from}")
             return 2
         out_dir = out_dir / f"origins-from-{args.origins_from}"
+    joined = attach_actuals(fc, bars)
     report = build_report(
-        attach_actuals(fc, bars),
+        joined,
         args.input_version,
         baseline=args.baseline,
         models=names,
         reps=args.reps,
         seed=args.seed,
     )
+    report.pull = pull_table(joined, bars, reps=args.reps, seed=args.seed)
     runs = {
         n: latest_backtest(engine, n, MODELS[n].version, args.input_version)
         for n in names

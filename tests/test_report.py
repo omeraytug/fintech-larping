@@ -123,6 +123,21 @@ def test_cost_of_a_resumed_run_is_flagged_incomplete() -> None:
     assert not bool(table.loc["m", "complete"])
 
 
+def test_pull_diagnostic_is_printed_and_saved(
+    report, forecasts, bars, tmp_path
+) -> None:
+    from dataclasses import replace
+
+    from fintech_larper.evaluation.pull import pull_table
+
+    joined = attach_actuals(forecasts, bars)
+    with_pull = replace(report, pull=pull_table(joined, bars, reps=20))
+    text = format_report(with_pull)
+    assert "== Pull toward the 40-session mean" in text and "realized" in text
+    written = save_report(with_pull, tmp_path)
+    assert "pull.csv" in {p.name for p in written}
+
+
 def test_period_is_shown_in_the_header(report) -> None:
     from dataclasses import replace
 
