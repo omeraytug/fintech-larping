@@ -92,11 +92,12 @@ GRID_MIN_CHILD_WEIGHTS = (10, 100)
 GRID_ROUNDS = (50, 100, 200, 400, 800)
 TIE_DECIMALS = 4
 
-# The inner validation's choice, recorded in the spec changelog before any
-# refit is trained. If None, the model refuses to fit.
-MAX_DEPTH: int | None = None
-MIN_CHILD_WEIGHT: float | None = None
-ROUNDS: int | None = None
+# The inner validation's choice, recorded in the spec changelog (2026-12-07,
+# "M10 XGBoost inner validation") before any refit was trained. If None, the
+# model refuses to fit.
+MAX_DEPTH: int | None = 2
+MIN_CHILD_WEIGHT: float | None = 100
+ROUNDS: int | None = 100
 
 MODELS_DIR = Path("data/models")  # gitignored, like all of data/
 RECORD = "training.json"  # written last: its presence marks a finished fit

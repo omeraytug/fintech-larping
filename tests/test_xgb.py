@@ -96,6 +96,12 @@ def test_config_records_the_settings_and_features(tmp_path) -> None:
     json.dumps(config)  # stored as JSONB
 
 
+def test_the_recorded_selection_is_used_by_default() -> None:
+    assert selected_settings() == TreeSettings(
+        max_depth=2, min_child_weight=100, rounds=100
+    )
+
+
 def test_fit_needs_the_inner_validation_result(tmp_path, pool, monkeypatch) -> None:
     monkeypatch.setattr(xgb, "MAX_DEPTH", None)
     assert selected_settings() is None
