@@ -1,6 +1,8 @@
 """The interface every forecasting model implements."""
 
 from abc import ABC, abstractmethod
+from collections.abc import Mapping
+from pathlib import Path
 from typing import Any, ClassVar, Literal
 
 import numpy as np
@@ -37,6 +39,10 @@ class Forecaster(ABC):
     # (e.g. Kronos). The runner turns them into QUANTILES with one rule for
     # every such model (spec §4) and stores the paths as well.
     output: ClassVar[Literal["quantiles", "samples"]] = "quantiles"
+    # True: one model is fit on every stock of the run together (e.g. a
+    # fine-tuned foundation model). At each refit date the runner calls
+    # `fit_pooled` instead of `fit`, with every stock's rows up to that date.
+    pooled: ClassVar[bool] = False
 
     def config(self) -> dict[str, Any]:
         """Hyperparameters and settings, recorded with every run."""
@@ -44,6 +50,15 @@ class Forecaster(ABC):
 
     def fit(self, history: pd.DataFrame) -> None:
         """Train on `history`. Models without parameters can skip this."""
+
+    def fit_pooled(self, histories: Mapping[str, pd.DataFrame]) -> None:
+        """Train one model on `histories` ({ticker: rows up to the refit
+        date}). Only for `pooled` models."""
+        raise NotImplementedError(f"{self.name} is not a pooled model")
+
+    def artifacts(self) -> list[Path]:
+        """Files the fits produced (e.g. training logs), logged with the run."""
+        return []
 
     def hardware(self) -> str | None:
         """Accelerator details for the run record (e.g. GPU, CUDA, torch).

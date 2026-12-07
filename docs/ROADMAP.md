@@ -91,6 +91,12 @@ metric decisions are final and metric changes never require re-running models.
 
 ## M9 — Kronos fine-tuned (leakage-safe)
 
+- [x] Spec: Kronos fine-tuned configuration and the inner-validation grid (committed before any fine-tuning)
+- [x] Runner: pooled models, fit once per refit date on every stock's history up to that date
+- [x] Fine-tuning code on the unmodified vendored classes; weights cached per refit and hashed
+- [x] Inner validation (data ≤ 2021-12-31); selected learning rate and steps recorded in the spec
+- [x] Backtest (run 7), results and leakage review: `KRONOS_FT_RESULTS.md` (pull toward the mean and too-narrow long-horizon intervals fixed; level with naive on MAE, CRPS 1.05; pre-cutoff edge flagged as possible memorization)
+
 ## M10 — XGBoost + N-HiTS
 
 (Likely introduce a Dockerfile for the experiment runtime around here.)

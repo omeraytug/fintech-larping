@@ -19,7 +19,14 @@ def history():
 
 
 def test_registry() -> None:
-    assert set(MODELS) == {"naive", "drift", "arima", "timesfm3", "kronos-base"}
+    assert set(MODELS) == {
+        "naive",
+        "drift",
+        "arima",
+        "timesfm3",
+        "kronos-base",
+        "kronos-base-ft",
+    }
 
 
 def test_naive_median_is_last_close_at_every_horizon(history) -> None:

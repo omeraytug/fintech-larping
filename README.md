@@ -35,6 +35,7 @@ model-appropriate information.
 - [Baseline results](docs/BASELINE_RESULTS.md) — naive, drift, ARIMA: the bar to beat
 - [TimesFM-3 results](docs/TIMESFM3_RESULTS.md) — zero-shot foundation model vs the baselines
 - [Kronos-base results](docs/KRONOS_RESULTS.md) — zero-shot candlestick foundation model; worst V1 model (strong pull toward the recent mean, intervals too narrow)
+- [Kronos-base fine-tuned results](docs/KRONOS_FT_RESULTS.md) — fine-tuned on the five stocks; removes the zero-shot defects, level with naive on point forecasts, still worse on the distribution
 - [Experiment tracking](docs/TRACKING.md) — MLflow server, what each run logs
 
 ## Development
@@ -64,6 +65,8 @@ make test-timesfm        # tests against the real TimesFM-3 checkpoint
 make test-kronos         # tests against the real Kronos-base checkpoint
 make backtest-timesfm    # TimesFM-3 zero-shot backtest (~14 min on an RTX 4080 SUPER)
 make backtest-kronos     # Kronos-base zero-shot backtest (~5 h; resumable)
+make kronos-ft-validate  # Kronos fine-tuned: the pre-registered inner validation
+make backtest-kronos-ft  # Kronos fine-tuned backtest (5 refits + ~5 h; resumable)
 make report-v1           # every V1 model next to the baselines, with cost
 make report-v1-clean     # the same, only origins after Kronos's pretraining cutoff
 

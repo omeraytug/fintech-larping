@@ -1,6 +1,7 @@
 .PHONY: check lint format test test-integration test-mlflow test-timesfm test-kronos test-all \
 	db-up db-down db-shell db-init mlflow-up mlflow-down mlflow-logs ingest snapshot backtest-baselines report-baselines \
-	timesfm-download backtest-timesfm kronos-download backtest-kronos report-v1 report-v1-clean \
+	timesfm-download backtest-timesfm kronos-download backtest-kronos kronos-ft-validate backtest-kronos-ft \
+	report-v1 report-v1-clean \
 	notebooks-strip notebooks-run
 
 # Unit tests: no database, MLflow server, torch or checkpoint needed.
@@ -108,9 +109,21 @@ kronos-download:
 backtest-kronos: kronos-download
 	$(KRONOS) fintech-larper backtest kronos-base --input-version V1
 
+# --- Kronos-base fine-tuned (M9; needs `uv sync --group kronos`) -------------
+
+# The pre-registered inner validation (spec §3) on data up to 2021: 12
+# fine-tunes plus 2 extra seeds. Saved after each one: run again to resume.
+kronos-ft-validate: kronos-download
+	$(KRONOS) fintech-larper kronos-ft-validate
+
+# Needs the learning rate and steps the inner validation selected. Weights
+# are cached per refit under data/models/, so a resumed run does not retrain.
+backtest-kronos-ft: kronos-download
+	$(KRONOS) fintech-larper backtest kronos-base-ft --input-version V1
+
 # --- Reports over every V1 model (read stored forecasts; no torch needed) -----
 
-V1_MODELS := drift arima timesfm3 kronos-base
+V1_MODELS := drift arima timesfm3 kronos-base kronos-base-ft
 
 report-v1:
 	uv run fintech-larper report $(V1_MODELS) --input-version V1
