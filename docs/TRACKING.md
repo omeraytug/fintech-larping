@@ -24,7 +24,8 @@ run, add `--no-track`.
 
 ## What gets logged
 
-There are two experiments per input version.
+There are two experiments per input version, plus one per pre-registered
+inner validation (see the end of this section).
 
 **`V1-backtest`** gets one run per model per `backtest` command:
 
@@ -50,6 +51,18 @@ There are two experiments per input version.
   - means across stocks: `mae/…`, `rmse/…`, `bias/…`, `crps/…`, `cover_50…95/…`, `below_lo95/…`, `above_hi95/…`, `width_80|95/…`, `winkler_80|95/…`. Dollar metrics are never aggregated across stocks.
   - `rel_mae_by_year` and `rel_crps_by_year`, logged with **step = target year**, so the UI draws them as a line over 2022–2026
   - cost: `backtest.wall_seconds`, `backtest.fits`, `backtest.crossed_quantiles`. These cover the latest backtest that wrote forecasts. An interrupted and resumed backtest spreads its cost over several runs, which you can see in `V1-backtest`.
+
+**Inner validations** (`make kronos-ft-validate` → `V1-kronos-ft-validation`,
+`make xgboost-validate` → `V1-xgboost-validation`) get one run each:
+
+- **Tags:** git SHA, hardware.
+- **Params:** snapshot sha256, the selected configuration, and the training
+  and validation sizes per stock.
+- **Metrics:** every grid entry's validation score (e.g.
+  `valid_crps/depth2_mcw100_rounds100_seed0`), the seed spread, the gap to
+  the runner-up, and the reference score (pretrained weights for Kronos,
+  the scaled Gaussian for XGBoost).
+- **Artifacts:** the saved record, `data/reports/V1/<model>-validation.json`.
 
 To compare models in the UI, open `V1-evaluation`, expand the latest report, select its child runs, and click **Compare**.
 
