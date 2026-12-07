@@ -116,10 +116,12 @@ def cmd_kronos_ft_validate(args: argparse.Namespace) -> int:
     path = args.out
     saved = json.loads(path.read_text()) if path.exists() else {"results": []}
     git_sha = current_git_sha()
-    if saved["results"] and saved.get("git_sha") != git_sha:
+    written = (saved.get("git_sha"), saved.get("snapshot_sha256"))
+    if saved["results"] and written != (git_sha, SNAPSHOT_SHA256):
         print(
-            f"{path} was written at {saved.get('git_sha')}, now {git_sha}; "
-            "move it away to start over",
+            f"{path} was written at commit {written[0]} on snapshot "
+            f"{written[1]}; now {git_sha} on {SNAPSHOT_SHA256}. Move it away to "
+            "start over",
             file=sys.stderr,
         )
         return 1
@@ -150,7 +152,24 @@ def cmd_kronos_ft_validate(args: argparse.Namespace) -> int:
 
     tracker = _tracker(args)
     if tracker is not None:
-        _track_validation(tracker, saved, path)
+        metrics = {
+            "pretrained_valid_loss": saved["pretrained_valid_loss"],
+            "seed_spread": saved["seed_spread"],
+        }
+        if saved["gap_to_runner_up"] is not None:
+            metrics["gap_to_runner_up"] = saved["gap_to_runner_up"]
+        for r in saved["results"]:
+            name = f"lr{r['learning_rate']:g}_steps{r['steps']}_seed{r['seed']}"
+            metrics[f"valid_loss/{name}"] = r["valid_loss"]
+            metrics[f"train_seconds/{name}"] = r["train_seconds"]
+        _track_validation(
+            tracker,
+            "V1-kronos-ft-validation",
+            "kronos-base-ft inner validation",
+            saved,
+            path,
+            metrics,
+        )
     return 0
 
 
@@ -161,38 +180,92 @@ def _kronos_ft_hardware() -> str:
     return _hardware(KronosFineTunedForecaster())
 
 
-def _track_validation(tracker, saved: dict, path: Path) -> None:
+def _track_validation(
+    tracker, experiment: str, run_name: str, saved: dict, path: Path, metrics: dict
+) -> None:
+    """Log an inner validation to MLflow: its data, its selection, every
+    entry's score (`metrics`) and the saved record."""
     from fintech_larper.tracking import flatten
 
     run = tracker.start_run(
-        "V1-kronos-ft-validation",
-        "kronos-base-ft inner validation",
+        experiment,
+        run_name,
         tags={"git_sha": saved["git_sha"] or "unknown", "hardware": saved["hardware"]},
     )
-    tracker.log_params(
-        run,
-        flatten(
-            {
-                "snapshot_sha256": saved["snapshot_sha256"],
-                "selected": saved["selected"],
-                "train_windows": saved["train_windows"],
-                "valid_windows": saved["valid_windows"],
-            }
-        ),
-    )
-    metrics = {
-        "pretrained_valid_loss": saved["pretrained_valid_loss"],
-        "seed_spread": saved["seed_spread"],
+    params = {
+        "snapshot_sha256": saved["snapshot_sha256"],
+        "selected": saved["selected"],
     }
-    if saved["gap_to_runner_up"] is not None:
-        metrics["gap_to_runner_up"] = saved["gap_to_runner_up"]
-    for r in saved["results"]:
-        name = f"lr{r['learning_rate']:g}_steps{r['steps']}_seed{r['seed']}"
-        metrics[f"valid_loss/{name}"] = r["valid_loss"]
-        metrics[f"train_seconds/{name}"] = r["train_seconds"]
+    for key in ("train_windows", "valid_windows", "train_rows", "valid_rows"):
+        if key in saved:
+            params[key] = saved[key]
+    tracker.log_params(run, flatten(params))
     tracker.log_metrics(run, metrics)
     tracker.log_artifacts(run, [path])
     tracker.end_run(run)
+
+
+def cmd_xgboost_validate(args: argparse.Namespace) -> int:
+    """The pre-registered inner validation of XGBoost (spec §3), on the CPU
+    (about 15 minutes). It always starts over; results go to `--out`."""
+    import json
+    import time
+
+    from fintech_larper.data.snapshot import load_snapshot
+    from fintech_larper.evaluation.runner import _hardware, current_git_sha, stock_frame
+    from fintech_larper.models.xgb import (
+        XGBoostForecaster,
+        inner_validation,
+        xgboost_version,
+    )
+
+    bars = load_snapshot(SNAPSHOT_PATH, SNAPSHOT_SHA256)
+    histories = {t: stock_frame(bars, t, "V1") for t in SYMBOLS}
+    t0 = time.perf_counter()
+    summary = inner_validation(histories)
+    saved = {
+        "snapshot_sha256": SNAPSHOT_SHA256,
+        "git_sha": current_git_sha(),
+        "xgboost": xgboost_version(),
+        "hardware": _hardware(XGBoostForecaster()),
+        "wall_seconds": time.perf_counter() - t0,
+    } | summary
+    args.out.parent.mkdir(parents=True, exist_ok=True)
+    args.out.write_text(json.dumps(saved, indent=1))
+
+    print(json.dumps({k: v for k, v in saved.items() if k != "results"}, indent=1))
+    for r in sorted(saved["results"], key=lambda r: r["valid_crps"])[:15]:
+        print(
+            f"depth {r['max_depth']}  min_child_weight {r['min_child_weight']:>3g}  "
+            f"rounds {r['rounds']:>3}  seed {r['seed']}  "
+            f"valid CRPS {r['valid_crps']:.4f}"
+        )
+    print(f"Gaussian reference {saved['gaussian_valid_crps']:.4f}; wrote {args.out}")
+
+    tracker = _tracker(args)
+    if tracker is not None:
+        metrics = {
+            "gaussian_valid_crps": saved["gaussian_valid_crps"],
+            "seed_spread": saved["seed_spread"],
+            "wall_seconds": saved["wall_seconds"],
+        }
+        if saved["gap_to_runner_up"] is not None:
+            metrics["gap_to_runner_up"] = saved["gap_to_runner_up"]
+        for r in saved["results"]:
+            name = (
+                f"depth{r['max_depth']}_mcw{r['min_child_weight']:g}"
+                f"_rounds{r['rounds']}_seed{r['seed']}"
+            )
+            metrics[f"valid_crps/{name}"] = r["valid_crps"]
+        _track_validation(
+            tracker,
+            "V1-xgboost-validation",
+            "xgboost inner validation",
+            saved,
+            args.out,
+            metrics,
+        )
+    return 0
 
 
 def cmd_report(args: argparse.Namespace) -> int:
@@ -371,6 +444,16 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--device", default=None, help="default: cuda if available")
     p.add_argument("--no-track", action="store_true", help="skip MLflow logging")
     p.set_defaults(func=cmd_kronos_ft_validate)
+
+    p = sub.add_parser(
+        "xgboost-validate",
+        help="XGBoost: the pre-registered inner validation (CPU)",
+    )
+    p.add_argument(
+        "--out", type=Path, default=Path("data/reports/V1/xgboost-validation.json")
+    )
+    p.add_argument("--no-track", action="store_true", help="skip MLflow logging")
+    p.set_defaults(func=cmd_xgboost_validate)
 
     return parser
 

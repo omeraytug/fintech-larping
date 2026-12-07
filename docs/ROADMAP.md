@@ -99,6 +99,14 @@ metric decisions are final and metric changes never require re-running models.
 
 ## M10 — XGBoost + N-HiTS
 
+- [x] Review fixes from M9: shared model cache (`models/cache.py`) with a clear error for a missing or altered file; the Kronos-ft validation resumes only on the same commit and snapshot
+- [x] Spec: XGBoost configuration and the inner-validation grid (committed before any XGBoost training)
+- [x] `XGBoostForecaster`: pooled, one multi-quantile booster per horizon, volatility-scaled target, 19 scale-free OHLC features; boosters cached per refit and hashed
+- [ ] XGBoost inner validation (data ≤ 2021-12-31); selected tree settings recorded in the spec
+- [ ] XGBoost backtest, results and leakage review
+- [ ] Spec: N-HiTS configuration (committed before any N-HiTS training)
+- [ ] N-HiTS model, inner validation, backtest, results
+
 (Likely introduce a Dockerfile for the experiment runtime around here.)
 
 ## M11 — V1 results write-up, then V2 (OHLCV)
