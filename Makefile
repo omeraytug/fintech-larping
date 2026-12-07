@@ -135,7 +135,7 @@ backtest-xgboost:
 
 # --- Reports over every V1 model (read stored forecasts; no torch needed) -----
 
-V1_MODELS := drift arima timesfm3 kronos-base kronos-base-ft
+V1_MODELS := drift arima timesfm3 kronos-base kronos-base-ft xgboost
 
 report-v1:
 	uv run fintech-larper report $(V1_MODELS) --input-version V1

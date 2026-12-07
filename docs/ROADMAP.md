@@ -103,7 +103,7 @@ metric decisions are final and metric changes never require re-running models.
 - [x] Spec: XGBoost configuration and the inner-validation grid (committed before any XGBoost training)
 - [x] `XGBoostForecaster`: pooled, one multi-quantile booster per horizon, volatility-scaled target, 19 scale-free OHLC features; boosters cached per refit and hashed
 - [x] XGBoost inner validation (data ≤ 2021-12-31); selected tree settings recorded in the spec
-- [ ] XGBoost backtest, results and leakage review
+- [x] Backtest (run 8), results and leakage review: `XGBOOST_RESULTS.md` (level with naive on MAE; best V1 CRPS, beating naive at h1 and h5; the only model with calibrated 95% tails)
 - [ ] Spec: N-HiTS configuration (committed before any N-HiTS training)
 - [ ] N-HiTS model, inner validation, backtest, results
 
