@@ -95,7 +95,7 @@ metric decisions are final and metric changes never require re-running models.
 - [x] Runner: pooled models, fit once per refit date on every stock's history up to that date
 - [x] Fine-tuning code on the unmodified vendored classes; weights cached per refit and hashed
 - [x] Inner validation (data ≤ 2021-12-31); selected learning rate and steps recorded in the spec
-- [ ] Backtest and results: `KRONOS_FT_RESULTS.md`, including the spec §5.4 diagnostic next to zero-shot
+- [x] Backtest (run 7), results and leakage review: `KRONOS_FT_RESULTS.md` (pull toward the mean and too-narrow long-horizon intervals fixed; level with naive on MAE, CRPS 1.05; pre-cutoff edge flagged as possible memorization)
 
 ## M10 — XGBoost + N-HiTS
 
