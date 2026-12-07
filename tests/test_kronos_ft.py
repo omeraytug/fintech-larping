@@ -13,7 +13,7 @@ from fintech_larper.calendar import xnys_sessions
 from fintech_larper.config import EVAL_END, HISTORY_START, SYMBOLS, TRAIN_END
 from fintech_larper.evaluation.runner import generate_forecasts, run_config
 from fintech_larper.evaluation.walk_forward import forecast_origins, refit_dates
-from fintech_larper.models import MODELS
+from fintech_larper.models import MODELS, kronos_ft
 from fintech_larper.models.kronos import CONTEXT, KronosForecaster
 from fintech_larper.models.kronos_ft import (
     FORECAST,
@@ -33,6 +33,7 @@ from fintech_larper.models.kronos_ft import (
     inner_split,
     inner_validation,
     select,
+    selected_settings,
 )
 from tests.factories import stock_frame
 from tests.test_kronos import FakeBackend
@@ -126,7 +127,15 @@ def test_inference_config_is_the_zero_shot_one(tmp_path) -> None:
     assert fine_tuning["pooled"] == sorted(SYMBOLS)
 
 
-def test_fit_needs_the_inner_validation_result(tmp_path, pool) -> None:
+def test_the_recorded_selection_is_used_by_default() -> None:
+    # Spec changelog 2026-12-07, "M9 inner validation".
+    assert selected_settings() == TrainSettings(learning_rate=1e-5, steps=500)
+    assert KronosFineTunedForecaster(FakeTrainer()).settings == selected_settings()
+
+
+def test_fit_needs_the_inner_validation_result(tmp_path, pool, monkeypatch) -> None:
+    monkeypatch.setattr(kronos_ft, "LEARNING_RATE", None)
+    monkeypatch.setattr(kronos_ft, "STEPS", None)
     unselected = KronosFineTunedForecaster(FakeTrainer(), models_dir=tmp_path)
     assert unselected.config()["fine_tuning"]["settings"] is None
     with pytest.raises(RuntimeError, match="kronos-ft-validate"):

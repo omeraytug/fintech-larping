@@ -73,10 +73,11 @@ SEED_REPEATS = (1, 2)
 VALID_SEED = 0  # the sampled coarse sub-token in the validation loss
 TIE_DECIMALS = 4
 
-# The inner validation's choice, recorded in the spec changelog before any
-# refit is trained. None until then: the model refuses to fit.
-LEARNING_RATE: float | None = None
-STEPS: int | None = None
+# The inner validation's choice, recorded in the spec changelog (2026-12-07,
+# "M9 inner validation") before any refit was trained. If None, the model
+# refuses to fit.
+LEARNING_RATE: float | None = 1e-5
+STEPS: int | None = 500
 
 MODELS_DIR = Path("data/models")  # gitignored, like all of data/
 RECORD = "training.json"  # written last: its presence marks a finished fit
