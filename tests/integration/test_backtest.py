@@ -262,3 +262,44 @@ def test_interrupted_run_keeps_finished_chunks_and_resumes(
     full = 44 * len(TICKERS) * 20
     assert resumed.forecasts_written == full - first.forecasts_written
     assert count_forecasts(engine) == full
+
+
+def test_pooled_model_trains_once_per_refit_for_all_tickers(
+    engine: Engine, bars, tmp_path
+) -> None:
+    from fintech_larper.models.kronos_ft import RECORD, KronosFineTunedForecaster
+    from tests.test_kronos_ft import TINY, FakeTrainer
+
+    trainer = FakeTrainer()
+
+    class FakeKronosFT(KronosFineTunedForecaster):
+        def __init__(self) -> None:
+            super().__init__(
+                trainer, settings=TINY, models_dir=tmp_path / "models", tickers=TICKERS
+            )
+
+        def hardware(self) -> str | None:
+            return "fake accelerator"
+
+    tracker = RecordingTracker()
+    args = ("sha", "V1", TICKERS, TRAIN_END, EVAL_END)
+    result = run_backtest(
+        engine,
+        FakeKronosFT,
+        bars,
+        *args,
+        tracker=tracker,
+        samples_dir=tmp_path / "samples",
+    )
+
+    assert result.forecasts_written == 44 * len(TICKERS) * 20
+    ((windows, _),) = trainer.trained  # one fine-tune, shared by both tickers
+    assert set(windows.counts()) == set(TICKERS)
+    assert result.fits == len(TICKERS) and len(trainer.loaded) == 1
+    (run,) = tracker.runs.values()
+    records = [p for p in run["artifacts"] if p.name == RECORD]
+    assert len(records) == 1
+    assert run["params"]["config.fine_tuning.settings.steps"] == str(TINY.steps)
+
+    again = run_backtest(engine, FakeKronosFT, bars, *args, samples_dir=tmp_path)
+    assert again.forecasts_written == 0 and len(trainer.trained) == 1
