@@ -9,6 +9,7 @@ from fintech_larper.models.baselines import (
 from fintech_larper.models.kronos import KronosForecaster
 from fintech_larper.models.kronos_ft import KronosFineTunedForecaster
 from fintech_larper.models.timesfm import TimesFM3Forecaster
+from fintech_larper.models.xgb import XGBoostForecaster
 
 MODELS: dict[str, type[Forecaster]] = {
     cls.name: cls
@@ -19,6 +20,7 @@ MODELS: dict[str, type[Forecaster]] = {
         TimesFM3Forecaster,
         KronosForecaster,
         KronosFineTunedForecaster,
+        XGBoostForecaster,
     )
 }
 

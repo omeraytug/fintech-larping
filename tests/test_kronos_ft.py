@@ -299,7 +299,10 @@ def test_tampered_weights_are_rejected(tmp_path, pool) -> None:
     model(tmp_path).fit_pooled(upto)
     (weights,) = tmp_path.rglob("weights.bin")
     weights.write_bytes(b"tampered")
-    with pytest.raises(RuntimeError, match="do not match"):
+    with pytest.raises(RuntimeError, match="does not match its recorded sha256"):
+        model(tmp_path).fit_pooled(upto)
+    weights.unlink()
+    with pytest.raises(RuntimeError, match="weights.bin is missing.*Delete"):
         model(tmp_path).fit_pooled(upto)
 
 

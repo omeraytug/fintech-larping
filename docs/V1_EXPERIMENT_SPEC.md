@@ -223,6 +223,79 @@ A model refit at origin `r` trains only on rows with `session_date ≤ r`.
   - Fine-tuning cannot remove what the pretrained weights saw: the
     origins-from-2024-07-01 headline (§7) applies unchanged.
 
+- **XGBoost (V1), fixed 2026-12-07 before any XGBoost training:**
+  - Named `xgboost`: `xgboost` 3.4.1 (the CPU build), objective
+    `reg:quantileerror` with the 9 levels in one booster (one set of trees
+    per level), `hist` trees.
+  - **One shared model per refit**, trained from scratch on all five
+    stocks together, at the 59 refit dates of the table above. As for
+    Kronos fine-tuned, pooling gives five times the training rows, and the
+    scale-free inputs below make the stocks comparable. No ticker
+    identifier: the V1 information is each stock's own OHLC history.
+  - **Direct, one booster per horizon** `h = 1 … 20`, all with the same
+    settings.
+  - **Target:** the h-session log return scaled by recent volatility,
+    `y = 100·ln(P_{t+h} / P_t) / (σ_t·√h)`, where `σ_t` is the sample std
+    of the last 60 daily log returns ×100, ending at `t`. A forecast
+    quantile `q` maps back to the price `P_t·exp(q·σ_t·√h / 100)`.
+    - Returns are stationary and prices are not (`EDA_FINDINGS.md` §6).
+      Volatility differs across the stocks (26–47% a year in training) and
+      clusters in time (§4). Scaling puts every stock and horizon on one unit scale,
+      so one quantile loss weighs them alike, and the trees learn how the
+      distribution departs from a random walk at recent volatility, not
+      each stock's volatility level.
+  - **Features** (19), at origin `t`, from the last 61 sessions only
+    (`σ = σ_t`):
+    - the log return over 1, 2, 5, 10, 20 and 60 sessions, each
+      ÷ `σ·√k`;
+    - the std of daily log returns over 5 and 20 sessions ÷ `σ`, and `σ`
+      itself;
+    - the mean daily range `100·ln(high/low)` over 1, 5 and 20 sessions
+      ÷ `σ`;
+    - the overnight gap `100·ln(open_t / close_{t−1})` and the intraday
+      move `100·ln(close_t / open_t)`, ÷ `σ`;
+    - where the close sits in the day's range, `(close − low) / (high −
+      low)` (0.5 if high = low);
+    - the z-score of the close over 20 and 40 sessions (the 40-session one
+      is §5.4's `z`);
+    - the distance to the 60-session high and low,
+      `100·ln(max high / close)` and `100·ln(close / min low)`, ÷ `σ`.
+
+    All are returns or ratios, never a price level (§7). No calendar
+    features: V1 is OHLC only. Window statistics are computed per window,
+    so a forecast sees exactly the features training saw for that session.
+  - **Training rows:** every session `t` of every stock from the 61st on
+    (all features defined) with `t + h ≤` the refit date.
+  - **Fixed settings:** learning rate 0.05, row subsample 0.8, column
+    subsample per tree 0.8, other parameters at XGBoost's defaults, seed 0,
+    a fixed number of rounds (no early stopping), 8 CPU threads.
+  - **Maximum depth, minimum child weight and number of rounds**, chosen
+    by an inner validation on data ≤ 2021-12-31, with the same split as
+    Kronos fine-tuned:
+    - Training rows have their target session on or before 2020-06-30.
+      Validation rows are the origins whose 20 forecast sessions all fall
+      in 2020-07-01 → 2021-12-31, the same origins for every horizon.
+    - Grid: maximum depth {2, 3, 4, 6} × minimum child weight {10, 100} ×
+      rounds {50, 100, 200, 400, 800}, 40 configurations. Each depth and
+      weight pair is trained once per horizon with 800 rounds and scored
+      after each round count, which equals training that many rounds.
+    - Criterion: the §5.2 quantile CRPS of the scaled target, averaged over
+      the validation rows and the 20 horizons. The lowest wins; ties at 4
+      decimals go to fewer rounds, then shallower trees, then the larger
+      minimum child weight.
+    - Reported alongside: the CRPS of standard normal quantiles of the
+      scaled target (a random walk with daily std `σ_t`; a reference, not
+      a candidate), and the selected configuration retrained with seeds 1
+      and 2. If the seed spread is wider than the gap to the runner-up,
+      the results say the selection is within noise. Neither changes the
+      selection.
+    - The selected values are recorded in the changelog before any refit
+      is trained.
+  - Each refit's boosters are stored with their sha256; training time
+    counts in the cost (§6).
+  - The levels are fit separately, so quantiles can cross; the runner
+    sorts and counts them (§4).
+
 ## 4. Forecast output (every model)
 
 At every origin, every model emits, for each horizon `h = 1 … 20`:
@@ -463,3 +536,5 @@ This lives in the database for now, and in MLflow from M6.
 | 2026-12-06 | M8, before any Kronos-base run: §5.4 adds a secondary diagnostic, the slope of each model's predicted move on the last price's z-score over 40 sessions, next to the realized slope. | The amendment diagnostic found that Kronos pulls toward the context mean. Whether that helps or hurts is an empirical question, so its measurement is fixed before results exist. It ranks nothing. |
 | 2026-12-07 | M9, before any fine-tuning or inner validation: §3 records the Kronos fine-tuned V1 configuration: one shared model per refit trained from the pretrained Kronos-base weights on all five stocks; predictor only, tokenizer frozen; 40 + 20-session windows normalized by their context, loss at the 20 forecast positions only; the authors' optimizer; learning rate and steps from a pre-registered 12-point inner-validation grid on data ≤ 2021-12-31; inference identical to Kronos zero-shot. | The authors' two fine-tuning pipelines disagree on normalization (#227 fixed in `finetune/`, still present in `finetune_csv/`) and on the learning rate (4e-5 vs 1e-6), and neither trains on the task inference performs. The objective is the one inference uses, and the grid spans both learning rates, so neither recipe is preferred by its results. |
 | 2026-12-07 | **M9 inner validation, before any refit is trained.** The §3 rule selects **learning rate 1e-5, 500 steps** (`LEARNING_RATE` / `STEPS` in `models/kronos_ft.py`). Run at commit `edf7694` on snapshot `80e8a054`, with 1,072 training and 361 validation windows per stock; record in `data/reports/V1/kronos-ft-validation.json` and MLflow run `5ddb4cbe`. Validation loss: selected 2.2133; runner-up 1e-6 / 4,000 steps 2.2145 (gap 0.0011); seeds 1 and 2 retrained: 2.2148 and 2.2137 (spread 0.0015); pretrained weights 3.1558. | Applies the pre-registered rule unchanged. The seed spread is wider than the gap to the runner-up, so the choice between the two best configurations is within noise; they reach the same loss, about 0.94 below the pretrained weights. The selection sits at the grid's edge (fewest steps). At 1e-5 the validation loss rises from 1,000 steps on, and at 4e-5 from the first point, while the training loss keeps falling: longer training overfits. The grid is not extended after seeing these results. |
+| 2026-12-07 | M10, before any XGBoost training: §3 records the XGBoost V1 configuration: one shared model per refit, trained from scratch on all five stocks; one multi-quantile booster per horizon; the target is the h-session log return ÷ (60-session volatility · √h); 19 scale-free OHLC features from the last 61 sessions; the tree settings from a pre-registered 40-point inner-validation grid on data ≤ 2021-12-31, with the same split as Kronos fine-tuned. | Decision #8 left the features, target representation, training scope and procedure to the experiment design, and §4 named only "quantile regression". These are fixed before any XGBoost fit exists. Before writing them, one timing probe trained boosters on the inner training rows only (no validation score was computed): 3–8 s for 800 rounds, identical results at 1, 8 and 28 threads, and the first k rounds of a longer fit equal a k-round fit. That set the grid's size and the round-truncation shortcut. |
+| 2026-12-07 | **M10 XGBoost inner validation, before any refit is trained.** The §3 rule selects **maximum depth 2, minimum child weight 100, 100 rounds** (`MAX_DEPTH` / `MIN_CHILD_WEIGHT` / `ROUNDS` in `models/xgb.py`). Run at commit `2102e66` on snapshot `80e8a054` with xgboost 3.4.1, in 260 s, with 1,070 (h = 1) to 1,051 (h = 20) training rows and 361 validation origins per stock; record in `data/reports/V1/xgboost-validation.json` and MLflow run `96c338c3`. Validation CRPS (scaled target): selected 0.4030; runner-up depth 2 / weight 10 / 100 rounds 0.4032 (gap 0.0002); seeds 1 and 2 retrained: spread 0.00003; Gaussian reference 0.4071; worst grid entry (depth 6, 800 rounds) 0.4466. | Applies the pre-registered rule unchanged. The seed spread is smaller than the gap to the runner-up, so seeds do not explain the choice, but the top entries differ by under 0.1%. The selection beats the Gaussian reference by about 1% at every one of the 20 horizons. It sits at the grid's simplest corner (the shallowest depth and the larger minimum child weight); at every depth the score worsens beyond 100 rounds, and deeper trees are worse at every round count, so more capacity overfits. The grid is not extended after seeing these results. |

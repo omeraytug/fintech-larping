@@ -13,6 +13,10 @@ dependencies = [
     "pydantic-settings>=2.6",
     "sqlalchemy>=2.0",
     "statsforecast>=2.0",
+    # XGBoost (M10) trains on the CPU. On Linux the CPU-only build avoids the
+    # main wheel's ~300 MB NCCL dependency; the macOS wheel is CPU-only anyway.
+    "xgboost-cpu==3.4.1; sys_platform == 'linux'",
+    "xgboost==3.4.1; sys_platform != 'linux'",
     "yfinance>=1.7.0",
 ]
 

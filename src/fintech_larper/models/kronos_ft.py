@@ -17,17 +17,15 @@ rate and number of steps come from a pre-registered inner validation on data
 up to 2021-12-31 (`inner_validation`); until they are recorded below, the
 model refuses to fit.
 
-Weights are cached under `data/models/`, keyed by a hash of the training
-data and settings, so the other stocks of a run and a resumed run load them
-instead of training again. This module needs no torch; the training loop is
-in `kronos_train` and is imported on first use.
+Weights are cached under `data/models/` (`models.cache`), keyed by a hash of
+the training data and settings, so the other stocks of a run and a resumed
+run load them instead of training again. This module needs no torch; the
+training loop is in `kronos_train` and is imported on first use.
 """
 
 import functools
-import hashlib
 import json
 import logging
-import os
 import time
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import asdict, dataclass
@@ -39,6 +37,13 @@ import numpy as np
 import pandas as pd
 
 from fintech_larper.config import MAX_HORIZON, SYMBOLS, TRAIN_END
+from fintech_larper.models.cache import (
+    check_cached,
+    data_hash,
+    file_sha256,
+    spec_hash,
+    write_json,
+)
 from fintech_larper.models.gpu import default_device
 from fintech_larper.models.kronos import (
     CHECKPOINT,
@@ -213,37 +218,19 @@ def build_windows(
     )
 
 
-def data_hash(histories: Mapping[str, pd.DataFrame]) -> str:
-    """sha256 of the training data: tickers, sessions and values."""
-    digest = hashlib.sha256()
-    for ticker in sorted(histories):
-        frame = histories[ticker]
-        digest.update(ticker.encode())
-        digest.update(",".join(frame.columns).encode())
-        digest.update(pd.DatetimeIndex(frame.index).asi8.tobytes())
-        digest.update(np.ascontiguousarray(frame.to_numpy(dtype=float)).tobytes())
-    return digest.hexdigest()
-
-
 def fit_key(histories: Mapping[str, pd.DataFrame], settings: TrainSettings) -> str:
     """What a fine-tune depends on: the data, the settings, and the pinned
-    code, checkpoint and tokenizer."""
-    spec = {
-        "data": data_hash(histories),
-        "settings": settings.as_dict(),
-        "code": VENDOR_COMMIT,
-        "checkpoint": [CHECKPOINT, REVISION],
-        "tokenizer": [TOKENIZER, TOKENIZER_REVISION],
-    }
-    return hashlib.sha256(json.dumps(spec, sort_keys=True).encode()).hexdigest()
-
-
-def file_sha256(path: Path) -> str:
-    digest = hashlib.sha256()
-    with open(path, "rb") as f:
-        for block in iter(lambda: f.read(1 << 20), b""):
-            digest.update(block)
-    return digest.hexdigest()
+    code, checkpoint and tokenizer. Changing the training code needs a
+    `version` bump (see `models.cache`)."""
+    return spec_hash(
+        {
+            "data": data_hash(histories),
+            "settings": settings.as_dict(),
+            "code": VENDOR_COMMIT,
+            "checkpoint": [CHECKPOINT, REVISION],
+            "tokenizer": [TOKENIZER, TOKENIZER_REVISION],
+        }
+    )
 
 
 # --- The model -------------------------------------------------------------------
@@ -373,10 +360,10 @@ class KronosFineTunedForecaster(KronosForecaster):
         record_path = directory / RECORD
         if record_path.exists():
             record = json.loads(record_path.read_text())
-            weights = directory / record["weights"]
-            if record["key"] != key or file_sha256(weights) != record["sha256"]:
-                raise RuntimeError(f"cached weights in {directory} do not match")
-            backend.load(weights)
+            check_cached(
+                directory, key, record["key"], [(record["weights"], record["sha256"])]
+            )
+            backend.load(directory / record["weights"])
             self._fits.append(_Fit(key, directory))
             log.info("%s %s: loaded cached weights", self.name, refit.date())
             return
@@ -393,7 +380,7 @@ class KronosFineTunedForecaster(KronosForecaster):
         )
         result = backend.train(windows, settings)
         weights = backend.save(directory)
-        _write_json(
+        write_json(
             record_path,
             {
                 "model": self.name,
@@ -416,14 +403,6 @@ class KronosFineTunedForecaster(KronosForecaster):
 
     def artifacts(self) -> list[Path]:
         return [fit.directory / RECORD for fit in self._fits]
-
-
-def _write_json(path: Path, data: Any) -> None:
-    """Write atomically, so a crash never leaves a half-written record."""
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_suffix(".tmp")
-    tmp.write_text(json.dumps(data, indent=1))
-    os.replace(tmp, path)
 
 
 # --- Inner validation (spec §3) -------------------------------------------------

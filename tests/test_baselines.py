@@ -26,6 +26,7 @@ def test_registry() -> None:
         "timesfm3",
         "kronos-base",
         "kronos-base-ft",
+        "xgboost",
     }
 
 

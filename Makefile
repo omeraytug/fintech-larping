@@ -1,6 +1,6 @@
 .PHONY: check lint format test test-integration test-mlflow test-timesfm test-kronos test-all \
 	db-up db-down db-shell db-init mlflow-up mlflow-down mlflow-logs ingest snapshot backtest-baselines report-baselines \
-	timesfm-download backtest-timesfm kronos-download backtest-kronos kronos-ft-validate backtest-kronos-ft \
+	timesfm-download backtest-timesfm kronos-download backtest-kronos kronos-ft-validate backtest-kronos-ft xgboost-validate backtest-xgboost \
 	report-v1 report-v1-clean \
 	notebooks-strip notebooks-run
 
@@ -121,9 +121,21 @@ kronos-ft-validate: kronos-download
 backtest-kronos-ft: kronos-download
 	$(KRONOS) fintech-larper backtest kronos-base-ft --input-version V1
 
+# --- XGBoost (M10; CPU, no extra group) ---------------------------------------
+
+# The pre-registered inner validation (spec §3) on data up to 2021: 8 fits x
+# 20 horizons scored at 5 round counts, then 2 extra seeds (~15 min).
+xgboost-validate:
+	uv run fintech-larper xgboost-validate
+
+# Needs the tree settings the inner validation selected. Boosters are cached
+# per refit under data/models/, so a resumed run does not retrain.
+backtest-xgboost:
+	uv run fintech-larper backtest xgboost --input-version V1
+
 # --- Reports over every V1 model (read stored forecasts; no torch needed) -----
 
-V1_MODELS := drift arima timesfm3 kronos-base kronos-base-ft
+V1_MODELS := drift arima timesfm3 kronos-base kronos-base-ft xgboost
 
 report-v1:
 	uv run fintech-larper report $(V1_MODELS) --input-version V1
