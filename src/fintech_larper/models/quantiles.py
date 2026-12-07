@@ -21,6 +21,11 @@ import numpy as np
 
 from fintech_larper.config import QUANTILES
 
+# Sample-based models (spec §4): the empirical quantiles of the sampled
+# paths at each horizon, numpy's default ("linear", Hyndman-Fan type 7).
+SAMPLE_QUANTILE_METHOD = "linear"
+SAMPLE_RULE = "empirical quantiles of the sampled paths, numpy method 'linear'"
+
 MAPPING_RULE = (
     "log price; linear in normal score between native levels; "
     "outermost-segment extrapolation (V1 spec §4)"
@@ -79,3 +84,15 @@ def to_quantiles(native_prices: np.ndarray, native_levels: Sequence[float]):
         return np.asarray(native_prices, dtype=float)
     log_q = map_levels(np.log(native_prices), native_levels, QUANTILES)
     return np.exp(log_q)
+
+
+def sample_quantiles(paths: np.ndarray) -> np.ndarray:
+    """Empirical quantiles at the V1 levels of sampled price paths.
+
+    `paths` has shape (n_paths, horizon); returns (horizon, len(QUANTILES)),
+    non-decreasing along the levels by construction."""
+    paths = np.asarray(paths, dtype=float)
+    if paths.ndim != 2 or paths.shape[0] < 2:
+        raise ValueError(f"expected (n_paths >= 2, horizon), got {paths.shape}")
+    q = np.quantile(paths, QUANTILES, axis=0, method=SAMPLE_QUANTILE_METHOD)
+    return q.T

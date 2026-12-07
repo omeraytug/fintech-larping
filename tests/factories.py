@@ -71,7 +71,8 @@ def in_memory_forecasts(
             frame = stock_frame(bars, ticker, "V1")
             origins = forecast_origins(frame.index, train_end, eval_end)
             df, _ = generate_forecasts(cls(), frame, origins)
-            df = df.drop(columns="native", errors="ignore")  # not read by reports
+            # Native quantiles and sampled paths are not read by reports.
+            df = df.drop(columns=["native", "samples"], errors="ignore")
             q = pd.DataFrame(df.pop("quantiles").tolist(), columns=QUANTILE_COLUMNS)
             frames.append(
                 pd.concat([df, q], axis=1).assign(model=cls.name, ticker=ticker)

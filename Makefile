@@ -1,13 +1,15 @@
-.PHONY: check lint format test test-integration test-mlflow test-timesfm test-all \
+.PHONY: check lint format test test-integration test-mlflow test-timesfm test-kronos test-all \
 	db-up db-down db-shell db-init mlflow-up mlflow-down mlflow-logs ingest snapshot backtest-baselines report-baselines \
-	timesfm-download backtest-timesfm report-v1 \
+	timesfm-download backtest-timesfm kronos-download backtest-kronos report-v1 report-v1-clean \
 	notebooks-strip notebooks-run
 
 # Unit tests: no database, MLflow server, torch or checkpoint needed.
-UNIT := -m "not integration and not mlflow and not timesfm"
-# GPU models run with their optional dependency group (see pyproject.toml).
-# Install it once with `uv sync --group timesfm`; a plain `uv sync` removes it.
+UNIT := -m "not integration and not mlflow and not timesfm and not kronos"
+# GPU models run with their optional dependency groups (see pyproject.toml).
+# Install them once with `uv sync --group timesfm --group kronos`; a plain
+# `uv sync` removes them.
 TIMESFM := uv run --group timesfm
+KRONOS := uv run --group kronos
 
 # --- Code quality -----------------------------------------------------------
 
@@ -36,6 +38,10 @@ test-mlflow:
 # The real TimesFM-3 checkpoint (GPU if available); not run in CI.
 test-timesfm:
 	$(TIMESFM) pytest -m timesfm
+
+# The real Kronos-base checkpoint (GPU if available); not run in CI.
+test-kronos:
+	$(KRONOS) pytest -m kronos
 
 test-all:
 	uv run pytest
@@ -92,9 +98,26 @@ timesfm-download:
 backtest-timesfm: timesfm-download
 	$(TIMESFM) fintech-larper backtest timesfm3 --input-version V1
 
-# Every V1 model next to the baselines (reads stored forecasts; no torch needed).
+# --- Kronos-base zero-shot (M8; needs `uv sync --group kronos`) --------------
+
+kronos-download:
+	$(KRONOS) python -c "from fintech_larper.models.kronos import download_checkpoints as d; print(*d(), sep='\n')"
+
+# ~5 h on the RTX 4080 SUPER. Stored every 50 origins: if interrupted, run it
+# again and it resumes.
+backtest-kronos: kronos-download
+	$(KRONOS) fintech-larper backtest kronos-base --input-version V1
+
+# --- Reports over every V1 model (read stored forecasts; no torch needed) -----
+
+V1_MODELS := drift arima timesfm3 kronos-base
+
 report-v1:
-	uv run fintech-larper report drift arima timesfm3 --input-version V1
+	uv run fintech-larper report $(V1_MODELS) --input-version V1
+
+# Only origins after Kronos's pretraining cutoff (spec §7): Kronos's headline.
+report-v1-clean:
+	uv run fintech-larper report $(V1_MODELS) --input-version V1 --origins-from 2024-07-01
 
 # --- Notebooks --------------------------------------------------------------
 # Notebooks are committed without outputs (clean diffs); key figures are saved

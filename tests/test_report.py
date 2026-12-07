@@ -108,9 +108,39 @@ def test_cost_table_is_printed_and_saved(report, tmp_path) -> None:
         },
         "drift": None,  # no backtest recorded: left out
     }
-    with_cost = replace(report, cost=cost_table(runs))
+    with_cost = replace(report, cost=cost_table(runs, {"naive": 100}))
     assert list(with_cost.cost.index) == ["naive"]
+    assert bool(with_cost.cost.loc["naive", "complete"])
     text = format_report(with_cost)
     assert "== Cost" in text and "naive: cpu box" in text
     written = save_report(with_cost, tmp_path)
     assert "cost.csv" in {p.name for p in written}
+
+
+def test_cost_of_a_resumed_run_is_flagged_incomplete() -> None:
+    run = {"id": 7, "forecasts_written": 40, "fits": 1, "wall_seconds": 2.0}
+    table = cost_table({"m": run | {"hardware": "x"}}, {"m": 100})
+    assert not bool(table.loc["m", "complete"])
+
+
+def test_pull_diagnostic_is_printed_and_saved(
+    report, forecasts, bars, tmp_path
+) -> None:
+    from dataclasses import replace
+
+    from fintech_larper.evaluation.pull import pull_table
+
+    joined = attach_actuals(forecasts, bars)
+    with_pull = replace(report, pull=pull_table(joined, bars, reps=20))
+    text = format_report(with_pull)
+    assert "== Pull toward the 40-session mean" in text and "realized" in text
+    written = save_report(with_pull, tmp_path)
+    assert "pull.csv" in {p.name for p in written}
+
+
+def test_period_is_shown_in_the_header(report) -> None:
+    from dataclasses import replace
+
+    assert "origins from 2024-07-01" in format_report(
+        replace(report, origins_from="2024-07-01")
+    )

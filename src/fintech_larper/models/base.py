@@ -1,7 +1,7 @@
 """The interface every forecasting model implements."""
 
 from abc import ABC, abstractmethod
-from typing import Any, ClassVar
+from typing import Any, ClassVar, Literal
 
 import numpy as np
 import pandas as pd
@@ -33,6 +33,10 @@ class Forecaster(ABC):
     # output to QUANTILES with the spec §4 rule and also stores the native
     # values.
     native_levels: ClassVar[tuple[float, ...]] = QUANTILES
+    # "samples": `predict` returns sampled price paths instead of quantiles
+    # (e.g. Kronos). The runner turns them into QUANTILES with one rule for
+    # every such model (spec §4) and stores the paths as well.
+    output: ClassVar[Literal["quantiles", "samples"]] = "quantiles"
 
     def config(self) -> dict[str, Any]:
         """Hyperparameters and settings, recorded with every run."""
@@ -48,5 +52,7 @@ class Forecaster(ABC):
 
     @abstractmethod
     def predict(self, history: pd.DataFrame, horizon: int) -> np.ndarray:
-        """Return an array of shape (horizon, len(native_levels)): the
-        forecast quantiles of close(t+1 ... t+horizon), in price units."""
+        """Forecast close(t+1 ... t+horizon), in price units.
+
+        Returns the quantiles, shape (horizon, len(native_levels)), or with
+        `output = "samples"` the sampled paths, shape (n_paths, horizon)."""

@@ -6,7 +6,7 @@ import pytest
 
 from fintech_larper.calendar import xnys_sessions
 from fintech_larper.config import EVAL_END, HISTORY_START, QUANTILES
-from fintech_larper.evaluation.runner import generate_forecasts
+from fintech_larper.evaluation.runner import generate_forecasts, iter_forecasts
 from fintech_larper.evaluation.walk_forward import (
     forecast_origins,
     iter_windows,
@@ -146,3 +146,22 @@ def test_invalid_output_raises() -> None:
     origins = forecast_origins(frame.index, TRAIN_END, EVAL_END_SMALL, H)
     with pytest.raises(ValueError, match="non-finite"):
         generate_forecasts(BrokenForecaster(), frame, origins, H)
+
+
+# --- Chunked generation (resumable long runs) --------------------------------
+
+
+def test_chunks_match_one_pass_without_extra_fits() -> None:
+    frame = stock_frame()
+    origins = forecast_origins(frame.index, TRAIN_END, EVAL_END_SMALL, H)
+    whole, whole_stats = generate_forecasts(SpyForecaster(), frame, origins, H)
+
+    spy = SpyForecaster()
+    parts = list(iter_forecasts(spy, frame, origins, H, chunk=4))
+    assert len(parts) == -(-len(origins) // 4)  # ceil
+    assert all(len(df) == 4 * H for df, _ in parts[:-1])
+    chunked = pd.concat([df for df, _ in parts], ignore_index=True)
+    pd.testing.assert_frame_equal(chunked, whole)
+    # The model keeps its fitted state across chunks: refits on schedule only.
+    assert spy.fit_seen == list(refit_dates(origins, 3))
+    assert sum(len(s.fit_dates) for _, s in parts) == len(whole_stats.fit_dates)

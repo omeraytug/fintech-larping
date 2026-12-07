@@ -6,6 +6,7 @@ from fintech_larper.models.baselines import (
     DriftForecaster,
     NaiveForecaster,
 )
+from fintech_larper.models.kronos import KronosForecaster
 from fintech_larper.models.timesfm import TimesFM3Forecaster
 
 MODELS: dict[str, type[Forecaster]] = {
@@ -15,6 +16,7 @@ MODELS: dict[str, type[Forecaster]] = {
         DriftForecaster,
         ArimaForecaster,
         TimesFM3Forecaster,
+        KronosForecaster,
     )
 }
 

@@ -100,8 +100,11 @@ def cmd_backtest(args: argparse.Namespace) -> int:
 
 
 def cmd_report(args: argparse.Namespace) -> int:
+    import pandas as pd
+
     from fintech_larper.data.db import get_engine
     from fintech_larper.data.snapshot import content_hash, load_snapshot
+    from fintech_larper.evaluation.pull import pull_table
     from fintech_larper.evaluation.report import (
         attach_actuals,
         build_report,
@@ -129,21 +132,34 @@ def cmd_report(args: argparse.Namespace) -> int:
         args.input_version,
         args.tickers,
     )
+    stored = fc.groupby("model").size().to_dict()
+    out_dir = args.out_dir / args.input_version
+    if args.origins_from:
+        # Score only forecasts whose origin (and so every target) is on or
+        # after the date, e.g. a pretraining cutoff (spec §7).
+        fc = fc[fc["origin_date"] >= pd.Timestamp(args.origins_from)]
+        if fc.empty:
+            print(f"no forecasts with origins from {args.origins_from}")
+            return 2
+        out_dir = out_dir / f"origins-from-{args.origins_from}"
+    joined = attach_actuals(fc, bars)
     report = build_report(
-        attach_actuals(fc, bars),
+        joined,
         args.input_version,
         baseline=args.baseline,
         models=names,
         reps=args.reps,
         seed=args.seed,
     )
+    report.pull = pull_table(joined, bars, reps=args.reps, seed=args.seed)
     runs = {
         n: latest_backtest(engine, n, MODELS[n].version, args.input_version)
         for n in names
     }
-    report.cost = cost_table(runs)
+    report.cost = cost_table(runs, stored)
+    report.origins_from = args.origins_from.isoformat() if args.origins_from else None
     print(format_report(report))
-    written = save_report(report, args.out_dir / args.input_version)
+    written = save_report(report, out_dir)
     for path in written:
         print(f"wrote {path}")
 
@@ -190,6 +206,7 @@ def _track_report(tracker, runs, report, written, snapshot_sha256, args) -> str:
             "bootstrap.seed": args.seed,
             "snapshot": str(args.snapshot),
             "snapshot_sha256": snapshot_sha256,
+            "origins_from": report.origins_from or "all",
         },
         model_params=model_params,
         model_metrics=model_metrics,
@@ -238,6 +255,13 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--reps", type=int, default=1000, help="bootstrap replicates")
     p.add_argument("--seed", type=int, default=0)
     p.add_argument("--out-dir", type=Path, default=Path("data/reports"))
+    p.add_argument(
+        "--origins-from",
+        type=_date,
+        default=None,
+        help="score only origins on or after this date (e.g. a pretraining "
+        "cutoff); tables go to <out-dir>/<V>/origins-from-<date>/",
+    )
     p.add_argument("--no-track", action="store_true", help="skip MLflow logging")
     p.set_defaults(func=cmd_report)
 
