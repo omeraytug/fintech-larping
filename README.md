@@ -37,6 +37,7 @@ model-appropriate information.
 - [Kronos-base results](docs/KRONOS_RESULTS.md) — zero-shot candlestick foundation model; worst V1 model (strong pull toward the recent mean, intervals too narrow)
 - [Kronos-base fine-tuned results](docs/KRONOS_FT_RESULTS.md) — fine-tuned on the five stocks; removes the zero-shot defects, level with naive on point forecasts, still worse on the distribution
 - [XGBoost results](docs/XGBOOST_RESULTS.md) — quantile trees on volatility-scaled returns; level with naive on point forecasts, best V1 distribution (beats naive at h1 and h5, calibrated tails)
+- [naive-vol60 results](docs/NAIVE_VOL60_RESULTS.md) — naive with intervals from the last 60 sessions' volatility; accounts for all of XGBoost's CRPS edge averaged over horizons, not its h1 and h5 edge
 - [Experiment tracking](docs/TRACKING.md) — MLflow server, what each run logs
 
 ## Development

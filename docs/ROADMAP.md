@@ -106,7 +106,7 @@ metric decisions are final and metric changes never require re-running models.
 - [x] Backtest (run 8), results and leakage review: `XGBOOST_RESULTS.md` (level with naive on MAE; best V1 CRPS, beating naive at h1 and h5; the only model with calibrated 95% tails)
 - [x] Review fixes from the XGBoost PR: the inner-validation record is never overwritten; a cache record must list every booster; direct tests for the cache and the validation CLI
 - [x] Spec: `naive-vol60` baseline, naive with intervals from the last 60 sessions' volatility (committed before its run)
-- [ ] `naive-vol60` backtest; how much of XGBoost's and TimesFM-3's CRPS edge it accounts for
+- [x] `naive-vol60` backtest (run 9) and results: `NAIVE_VOL60_RESULTS.md` (matches XGBoost's CRPS over all horizons, 0.994 vs 0.993; XGBoost still beats it at h1 and h5)
 - [ ] Spec: N-HiTS configuration (committed before any N-HiTS training)
 - [ ] N-HiTS model, inner validation, backtest, results
 
