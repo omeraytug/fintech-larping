@@ -56,17 +56,23 @@ def write_json(path: Path, data: Any) -> None:
 
 
 def check_cached(
-    directory: Path, key: str, recorded_key: str, files: Iterable[tuple[str, str]]
+    directory: Path,
+    key: str,
+    recorded_key: str,
+    files: Iterable[tuple[str, str | None]],
 ) -> None:
     """Raise unless a cache entry matches `key` and every (file name,
-    recorded sha256) pair matches the file on disk."""
+    recorded sha256) pair matches the file on disk. Pass every file the
+    model will load, with None for one its record does not list."""
     problem = None
     if recorded_key != key:
         problem = "its key differs from this fit's"
     else:
         for name, sha in files:
             path = directory / name
-            if not path.exists():
+            if sha is None:
+                problem = f"{name} is not in its record"
+            elif not path.exists():
                 problem = f"{name} is missing"
             elif file_sha256(path) != sha:
                 problem = f"{name} does not match its recorded sha256"

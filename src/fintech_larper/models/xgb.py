@@ -101,6 +101,7 @@ ROUNDS: int | None = 100
 
 MODELS_DIR = Path("data/models")  # gitignored, like all of data/
 RECORD = "training.json"  # written last: its presence marks a finished fit
+BOOSTER_FILES = tuple(f"h{h:02d}.ubj" for h in range(1, MAX_HORIZON + 1))
 
 
 @dataclass(frozen=True)
@@ -386,7 +387,12 @@ class XGBoostForecaster(Forecaster):
         record_path = directory / RECORD
         if record_path.exists():
             record = json.loads(record_path.read_text())
-            check_cached(directory, key, record["key"], record["files"].items())
+            check_cached(
+                directory,
+                key,
+                record["key"],
+                [(name, record["files"].get(name)) for name in BOOSTER_FILES],
+            )
             self._load(directory)
             self._fits.append(_Fit(directory))
             log.info("%s %s: loaded cached boosters", self.name, refit.date())
@@ -396,12 +402,11 @@ class XGBoostForecaster(Forecaster):
         files: dict[str, str] = {}
         rows_per_horizon: dict[str, dict[str, int]] = {}
         directory.mkdir(parents=True, exist_ok=True)
-        for h in range(1, MAX_HORIZON + 1):
+        for h, name in enumerate(BOOSTER_FILES, start=1):
             # Only rows whose target t+h is in the histories, which the
             # runner cut at the refit date.
             rows = pooled_rows(histories, h)
             booster = train_booster(rows, settings)
-            name = f"h{h:02d}.ubj"
             booster.save_model(directory / name)
             files[name] = file_sha256(directory / name)
             rows_per_horizon[str(h)] = rows.counts()
@@ -429,8 +434,8 @@ class XGBoostForecaster(Forecaster):
         import xgboost as xgb
 
         self._boosters = []
-        for h in range(1, MAX_HORIZON + 1):
-            booster = xgb.Booster(model_file=directory / f"h{h:02d}.ubj")
+        for name in BOOSTER_FILES:
+            booster = xgb.Booster(model_file=directory / name)
             booster.set_param({"nthread": THREADS})
             self._boosters.append(booster)
 

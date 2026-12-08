@@ -253,6 +253,12 @@ def test_unusable_cache_entries_are_rejected(tmp_path, pool) -> None:
     booster.unlink()
     with pytest.raises(RuntimeError, match="h07.ubj is missing.*Delete"):
         model(tmp_path).fit_pooled(upto)
+    record_path = booster.parent / RECORD
+    record = json.loads(record_path.read_text())
+    del record["files"]["h07.ubj"]
+    record_path.write_text(json.dumps(record))
+    with pytest.raises(RuntimeError, match="h07.ubj is not in its record"):
+        model(tmp_path).fit_pooled(upto)
 
 
 def test_other_settings_train_again(tmp_path, pool) -> None:
