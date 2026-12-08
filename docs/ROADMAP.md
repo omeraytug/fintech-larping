@@ -116,6 +116,11 @@ metric decisions are final and metric changes never require re-running models.
 
 ## M11 — V1 results write-up, then V2 (OHLCV)
 
+- [x] V2 spec (`V2_EXPERIMENT_SPEC.md`), XGBoost first: V1 plus 3 volume features, V1's tree settings, paired against XGBoost V1 (committed before any V2 training)
+- [x] Report: a baseline from another input version (`report --baseline-input-version`)
+- [ ] XGBoost V2 inner check, backtest, results
+- [ ] V1 results write-up
+
 ## Later
 
 Container registry → Terraform/cloud → CD → Kubernetes → Helm → Argo CD →
