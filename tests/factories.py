@@ -72,12 +72,55 @@ def stock_frame(
     input_version: str = "V1",
 ) -> pd.DataFrame:
     """One stock's history indexed by session_date, with the columns of
-    `input_version` (the model input; V2 adds volume)."""
+    `input_version` (the model input; V2 adds volume, V3 the market closes
+    and the earnings timing of `market_frame` and `earnings_sessions`)."""
     from fintech_larper.config import INPUT_COLUMNS
     from fintech_larper.data.ingest import normalize_history
+    from fintech_larper.data.inputs import add_v3_columns
 
     df = normalize_history(raw_yfinance_history(start, end, seed=seed), "TEST")
+    if input_version == "V3":
+        sessions = pd.DatetimeIndex(df["session_date"])
+        events = pd.DataFrame(
+            {"ticker": "TEST", "session_date": earnings_sessions(start, end, seed)}
+        )
+        df = add_v3_columns(df, market_frame(sessions, seed), events)
     return df.set_index("session_date")[list(INPUT_COLUMNS[input_version])]
+
+
+def market_frame(sessions: pd.DatetimeIndex, seed: int = 0) -> pd.DataFrame:
+    """S&P 500 and VIX rows (the `market_bars` layout, close only matters)
+    for `sessions`: a random walk, and a positive series around 18."""
+    rng = np.random.default_rng(1000 + seed)
+    n = len(sessions)
+    spx = 4000 * np.exp(np.cumsum(rng.normal(0, 0.01, n)))
+    vix = 18 * np.exp(np.cumsum(rng.normal(0, 0.05, n)) * 0.3)
+    rows = []
+    for symbol, close in (("^GSPC", spx), ("^VIX", vix)):
+        rows.append(
+            pd.DataFrame(
+                {
+                    "symbol": symbol,
+                    "session_date": sessions,
+                    "open": close,
+                    "high": close,
+                    "low": close,
+                    "close": close,
+                }
+            )
+        )
+    return pd.concat(rows, ignore_index=True)
+
+
+def earnings_sessions(start: date, end: date, seed: int = 0) -> pd.DatetimeIndex:
+    """Quarterly earnings sessions from two years before `start` to `end`:
+    roughly every 63 sessions, jittered by up to 3 sessions."""
+    calendar = xnys_sessions(start - timedelta(days=730), end)
+    rng = np.random.default_rng(2000 + seed)
+    at = np.arange(5, len(calendar), 63) + rng.integers(
+        -3, 4, size=len(range(5, len(calendar), 63))
+    )
+    return calendar[np.clip(at, 0, len(calendar) - 1)]
 
 
 def in_memory_forecasts(

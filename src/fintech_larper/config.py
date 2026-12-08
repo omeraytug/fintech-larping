@@ -56,6 +56,19 @@ MEDIAN_INDEX = QUANTILES.index(0.5)
 INPUT_COLUMNS: dict[str, tuple[str, ...]] = {
     "V1": ("open", "high", "low", "close"),
     "V2": ("open", "high", "low", "close", "volume"),
+    # V3 spec §2: the S&P 500 and VIX closes and the earnings timing, built
+    # from the market and earnings snapshots (data.inputs.add_v3_columns).
+    "V3": (
+        "open",
+        "high",
+        "low",
+        "close",
+        "volume",
+        "market_close",
+        "vix_close",
+        "earn_since",
+        "earn_next",
+    ),
 }
 
 # V1 experiment spec §2: the frozen data every backtest runs on.
