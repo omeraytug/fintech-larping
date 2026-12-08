@@ -77,5 +77,10 @@ make notebooks-run     # execute all notebooks top to bottom
 make notebooks-strip   # remove outputs before committing a notebook
 ```
 
+Reports against a baseline other than naive (`report --baseline <model>`,
+optionally from another input version with `--baseline-input-version`) are
+saved under `data/reports/<version>/baseline-<label>/`, so they never
+overwrite the main tables.
+
 Work happens on feature branches → pull request → CI + Claude review →
 merge into protected `main`.

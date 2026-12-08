@@ -80,35 +80,44 @@ def load_forecasts(
     return df
 
 
-def load_comparison(
-    engine: Engine,
+def comparison_sources(
     models: Sequence[str],
     baseline: str,
-    versions: Mapping[str, str],
     input_version: str,
     baseline_version: str | None = None,
-    tickers: Sequence[str] = SYMBOLS,
-) -> tuple[pd.DataFrame, str]:
-    """`load_forecasts` for `models` and `baseline` ({name: model_version} in
-    `versions`). The baseline may come from another input version (e.g.
-    XGBoost V1 against XGBoost V2): its rows are then labelled
-    `<baseline>@<baseline_version>`. Returns the forecasts and the baseline's
-    label."""
+) -> dict[str, tuple[str, str]]:
+    """{label: (model name, input version)} for a report, baseline first. A
+    baseline from another input version (e.g. XGBoost V1 against XGBoost V2)
+    is labelled `<baseline>@<version>`, so it can sit next to the same model
+    on `input_version`."""
     baseline_version = baseline_version or input_version
-    if baseline_version == input_version:
-        names = list(dict.fromkeys([baseline, *models]))
-        fc = load_forecasts(
-            engine, {n: versions[n] for n in names}, input_version, tickers
-        )
-        return fc, baseline
-    label = f"{baseline}@{baseline_version}"
-    base = load_forecasts(
-        engine, {baseline: versions[baseline]}, baseline_version, tickers
-    ).assign(model=label)
-    rest = load_forecasts(
-        engine, {n: versions[n] for n in dict.fromkeys(models)}, input_version, tickers
+    label = (
+        baseline
+        if baseline_version == input_version
+        else f"{baseline}@{baseline_version}"
     )
-    return pd.concat([base, rest], ignore_index=True), label
+    sources = {label: (baseline, baseline_version)}
+    for name in models:
+        sources.setdefault(name, (name, input_version))
+    return sources
+
+
+def load_comparison(
+    engine: Engine,
+    sources: Mapping[str, tuple[str, str]],
+    versions: Mapping[str, str],
+    tickers: Sequence[str] = SYMBOLS,
+) -> pd.DataFrame:
+    """`load_forecasts` for every label of `comparison_sources`
+    ({name: model_version} in `versions`), with `model` set to the label."""
+    parts = []
+    for input_version in dict.fromkeys(v for _, v in sources.values()):
+        labels = {n: lab for lab, (n, v) in sources.items() if v == input_version}
+        fc = load_forecasts(
+            engine, {n: versions[n] for n in labels}, input_version, tickers
+        )
+        parts.append(fc.assign(model=fc["model"].map(labels)))
+    return pd.concat(parts, ignore_index=True)
 
 
 def attach_actuals(fc: pd.DataFrame, bars: pd.DataFrame) -> pd.DataFrame:
