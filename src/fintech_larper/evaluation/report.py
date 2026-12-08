@@ -331,8 +331,7 @@ def format_report(report: Report) -> str:
 
     period = f" · origins from {report.origins_from}" if report.origins_from else ""
     sections = [
-        f"V1 results · input {report.input_version} · baseline "
-        f"{report.baseline}{period}",
+        f"Results · input {report.input_version} · baseline {report.baseline}{period}",
         "Errors are 100·ln(forecast/actual) (≈ %). Relative = model / "
         f"{report.baseline}; < 1 is better. [95% block-bootstrap interval]; "
         "* = beats the baseline (upper end < 1).",
