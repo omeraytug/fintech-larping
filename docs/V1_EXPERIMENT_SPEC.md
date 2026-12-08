@@ -52,6 +52,7 @@ latest history up to each origin as input (context).
 | Model | Training | Refit at | Refits per stock |
 |---|---|---|---|
 | Naive | none | recomputed at every origin | — |
+| Naive, volatility-scaled (`naive-vol60`) | none | recomputed at every origin | — |
 | Drift | slope from history | recomputed at every origin | — |
 | ARIMA (AutoARIMA) | order + parameters | every 20 origins (2021-12-31, 2022-01-31, …, 2026-08-18) | 59 |
 | TimesFM-3 | frozen, zero-shot | never | 0 |
@@ -296,6 +297,28 @@ A model refit at origin `r` trains only on rows with `session_date ≤ r`.
   - The levels are fit separately, so quantiles can cross; the runner
     sorts and counts them (§4).
 
+- **Naive, volatility-scaled (V1), fixed 2026-12-08 before any run:**
+  - Named `naive-vol60`. A baseline (Decision #5), not a candidate model:
+    it measures how much of a model's CRPS edge over naive comes from
+    scaling its intervals to recent volatility alone.
+  - **Median = `P_t`**, as for naive, so its point forecasts equal
+    naive's and its relative MAE is 1 by construction. Only its
+    distribution differs.
+  - **Quantiles:** `P_t·exp(z_τ·σ_t·√h / 100)`, where `z_τ` is the
+    standard normal quantile and `σ_t` is the sample std (n − 1) of the
+    last 60 daily log returns ×100, ending at `t`. This is XGBoost's `σ_t`,
+    and the Gaussian reference of its inner validation.
+  - Naive's σ (statsforecast) is the root mean square of all daily log
+    returns up to `t`. The main difference is the window. The other is
+    that `σ_t` subtracts the window's mean return: over 60 sessions this
+    makes it 0.3–0.6% smaller at the median, and up to 10% smaller in
+    strong trends (NVDA). XGBoost's definition is kept, because this
+    baseline is the reference for XGBoost.
+  - Nothing is estimated or chosen on data: the window is XGBoost's. No
+    variant (another window, exponential weighting, a heavy-tailed
+    distribution) is run unless it is declared as a separately named
+    model before its run.
+
 ## 4. Forecast output (every model)
 
 At every origin, every model emits, for each horizon `h = 1 … 20`:
@@ -314,6 +337,7 @@ All of it is stored in the `forecasts` table: `point` plus `quantiles` (JSONB).
   question. Conformal recalibration is a possible later experiment.
 - **Sources of quantiles:**
   - Naive, drift, ARIMA: their analytic (Gaussian) intervals.
+  - Naive volatility-scaled: Gaussian with the last 60 sessions' volatility (§3).
   - TimesFM: its quantile head (deciles 0.1 … 0.9), mapped to the 9 levels
     as described below.
   - Kronos: empirical quantiles of its sampled trajectories (rule below).
@@ -538,3 +562,4 @@ This lives in the database for now, and in MLflow from M6.
 | 2026-12-07 | **M9 inner validation, before any refit is trained.** The §3 rule selects **learning rate 1e-5, 500 steps** (`LEARNING_RATE` / `STEPS` in `models/kronos_ft.py`). Run at commit `edf7694` on snapshot `80e8a054`, with 1,072 training and 361 validation windows per stock; record in `data/reports/V1/kronos-ft-validation.json` and MLflow run `5ddb4cbe`. Validation loss: selected 2.2133; runner-up 1e-6 / 4,000 steps 2.2145 (gap 0.0011); seeds 1 and 2 retrained: 2.2148 and 2.2137 (spread 0.0015); pretrained weights 3.1558. | Applies the pre-registered rule unchanged. The seed spread is wider than the gap to the runner-up, so the choice between the two best configurations is within noise; they reach the same loss, about 0.94 below the pretrained weights. The selection sits at the grid's edge (fewest steps). At 1e-5 the validation loss rises from 1,000 steps on, and at 4e-5 from the first point, while the training loss keeps falling: longer training overfits. The grid is not extended after seeing these results. |
 | 2026-12-07 | M10, before any XGBoost training: §3 records the XGBoost V1 configuration: one shared model per refit, trained from scratch on all five stocks; one multi-quantile booster per horizon; the target is the h-session log return ÷ (60-session volatility · √h); 19 scale-free OHLC features from the last 61 sessions; the tree settings from a pre-registered 40-point inner-validation grid on data ≤ 2021-12-31, with the same split as Kronos fine-tuned. | Decision #8 left the features, target representation, training scope and procedure to the experiment design, and §4 named only "quantile regression". These are fixed before any XGBoost fit exists. Before writing them, one timing probe trained boosters on the inner training rows only (no validation score was computed): 3–8 s for 800 rounds, identical results at 1, 8 and 28 threads, and the first k rounds of a longer fit equal a k-round fit. That set the grid's size and the round-truncation shortcut. |
 | 2026-12-07 | **M10 XGBoost inner validation, before any refit is trained.** The §3 rule selects **maximum depth 2, minimum child weight 100, 100 rounds** (`MAX_DEPTH` / `MIN_CHILD_WEIGHT` / `ROUNDS` in `models/xgb.py`). Run at commit `2102e66` on snapshot `80e8a054` with xgboost 3.4.1, in 260 s, with 1,070 (h = 1) to 1,051 (h = 20) training rows and 361 validation origins per stock; record in `data/reports/V1/xgboost-validation.json` and MLflow run `96c338c3`. Validation CRPS (scaled target): selected 0.4030; runner-up depth 2 / weight 10 / 100 rounds 0.4032 (gap 0.0002); seeds 1 and 2 retrained: spread 0.00003; Gaussian reference 0.4071; worst grid entry (depth 6, 800 rounds) 0.4466. | Applies the pre-registered rule unchanged. The seed spread is smaller than the gap to the runner-up, so seeds do not explain the choice, but the top entries differ by under 0.1%. The selection beats the Gaussian reference by about 1% at every one of the 20 horizons. It sits at the grid's simplest corner (the shallowest depth and the larger minimum child weight); at every depth the score worsens beyond 100 rounds, and deeper trees are worse at every round count, so more capacity overfits. The grid is not extended after seeing these results. |
+| 2026-12-08 | M10, before any `naive-vol60` run: §3 adds a baseline, naive with Gaussian intervals scaled by the std of the last 60 daily log returns instead of all history. Its median is the last close, so only its distribution differs from naive. It has no parameters; the window is XGBoost's `σ_t`. | XGBoost's and TimesFM-3's CRPS edges over naive may come mostly from sizing intervals to recent volatility. This baseline measures that part. It is added **after XGBoost's backtest results were seen**, as a reference for reading them; no `naive-vol60` backtest result has been seen. Its inner-validation counterpart was: the Gaussian reference, CRPS 0.4071 on the scaled target vs XGBoost's 0.4030. It changes no other model and no selection. |
