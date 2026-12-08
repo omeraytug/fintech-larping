@@ -77,6 +77,19 @@ FEATURES: tuple[str, ...] = (
     f"low{EXTREME_WINDOW}",
 )
 
+# V2 (V2 spec §3): added when the input has volume. Each is the log ratio of
+# the mean volume over the last k sessions to the mean over VOLUME_BASE.
+VOLUME_WINDOWS = (1, 5, 20)
+VOLUME_BASE = 60
+VOLUME_FEATURES: tuple[str, ...] = tuple(f"volume{k}" for k in VOLUME_WINDOWS)
+
+
+def feature_names(columns: Sequence[str]) -> tuple[str, ...]:
+    """The features of an input: V1's, plus the volume features if the input
+    has volume."""
+    return FEATURES + VOLUME_FEATURES if "volume" in columns else FEATURES
+
+
 # --- Training and the inner validation (spec §3) -----------------------------
 
 LEARNING_RATE = 0.05
@@ -202,8 +215,15 @@ def feature_frame(frame: pd.DataFrame) -> pd.DataFrame:
     bottom = _per_window(low, EXTREME_WINDOW, np.min)
     out[f"high{EXTREME_WINDOW}"] = (100 * np.log(top) - log_c) / s
     out[f"low{EXTREME_WINDOW}"] = (log_c - 100 * np.log(bottom)) / s
+    if "volume" in frame.columns:
+        v = frame["volume"].to_numpy(dtype=float)
+        if not (np.isfinite(v) & (v > 0)).all():
+            raise ValueError("volume must be positive and finite")
+        base = _per_window(v, VOLUME_BASE, np.mean)
+        for k in VOLUME_WINDOWS:
+            out[f"volume{k}"] = np.log(_per_window(v, k, np.mean) / base)
     table = pd.DataFrame(out, index=frame.index)
-    assert tuple(table.columns) == FEATURES
+    assert tuple(table.columns) == feature_names(frame.columns)
     return table
 
 
@@ -221,7 +241,7 @@ def examples(frame: pd.DataFrame, horizon: int) -> pd.DataFrame:
     dates = pd.DatetimeIndex(frame.index)
     table["first"] = pd.Series(dates, index=dates).shift(-1).to_numpy()
     table["last"] = pd.Series(dates, index=dates).shift(-MAX_HORIZON).to_numpy()
-    return table[table[list(FEATURES)].notna().all(axis=1)]
+    return table[table[list(feature_names(frame.columns))].notna().all(axis=1)]
 
 
 @dataclass(frozen=True)
@@ -233,6 +253,7 @@ class Rows:
     y: np.ndarray
     ticker: np.ndarray
     origin: pd.DatetimeIndex
+    features: tuple[str, ...] = FEATURES
 
     def __len__(self) -> int:
         return len(self.y)
@@ -242,6 +263,15 @@ class Rows:
         return {str(n): int(c) for n, c in zip(names, counts, strict=True)}
 
 
+def _shared_features(histories: Mapping[str, pd.DataFrame]) -> tuple[str, ...]:
+    """The feature names of the pooled input; every stock must have the same
+    input columns."""
+    names = {feature_names(frame.columns) for frame in histories.values()}
+    if len(names) != 1:
+        raise ValueError("pooled histories must all have the same input columns")
+    return names.pop()
+
+
 def pooled_rows(
     histories: Mapping[str, pd.DataFrame],
     horizon: int,
@@ -249,13 +279,14 @@ def pooled_rows(
 ) -> Rows:
     """Every stock's examples with a known target, in ticker order; `keep`
     filters them further."""
+    names = _shared_features(histories)
     xs, ys, tickers, origins = [], [], [], []
     for ticker in sorted(histories):
         table = examples(histories[ticker], horizon)
         table = table[table["y"].notna()]
         if keep is not None:
             table = table[keep(table)]
-        xs.append(table[list(FEATURES)].to_numpy())
+        xs.append(table[list(names)].to_numpy())
         ys.append(table["y"].to_numpy())
         tickers.append(np.full(len(table), ticker))
         origins.append(table.index)
@@ -264,6 +295,7 @@ def pooled_rows(
         y=np.concatenate(ys),
         ticker=np.concatenate(tickers),
         origin=pd.DatetimeIndex(np.concatenate(origins)),
+        features=names,
     )
     if not len(rows):
         raise ValueError(f"no complete example for horizon {horizon}")
@@ -276,7 +308,9 @@ def pooled_rows(
 def train_booster(rows: Rows, settings: TreeSettings, rounds: int | None = None):
     import xgboost as xgb
 
-    data = xgb.DMatrix(rows.x, rows.y, nthread=THREADS, feature_names=list(FEATURES))
+    data = xgb.DMatrix(
+        rows.x, rows.y, nthread=THREADS, feature_names=list(rows.features)
+    )
     return xgb.train(settings.params(), data, num_boost_round=rounds or settings.rounds)
 
 
@@ -337,6 +371,8 @@ class XGBoostForecaster(Forecaster):
             "scale": f"sigma_t = sample std of the last {SCALE_WINDOW} daily "
             "log returns x100",
             "features": list(FEATURES),
+            "volume_features": f"{list(VOLUME_FEATURES)}, when the input has "
+            f"volume (V2): ln(mean volume over k sessions / over {VOLUME_BASE})",
             "lookback": LOOKBACK,
             "training_rows": "every session with complete features and "
             "t+h <= refit date",
@@ -371,7 +407,7 @@ class XGBoostForecaster(Forecaster):
             {
                 "data": data_hash(histories),
                 "settings": settings.as_dict(),
-                "features": list(FEATURES),
+                "features": list(_shared_features(histories)),
                 "scale_window": SCALE_WINDOW,
                 "levels": list(QUANTILES),
                 "horizons": MAX_HORIZON,
@@ -451,7 +487,7 @@ class XGBoostForecaster(Forecaster):
         if len(tail) < LOOKBACK:
             raise ValueError(f"{self.name} needs {LOOKBACK} sessions of history")
         row = feature_frame(tail).iloc[-1]
-        x = row[list(FEATURES)].to_numpy(dtype=float)[None, :]
+        x = row[list(feature_names(tail.columns))].to_numpy(dtype=float)[None, :]
         if not np.isfinite(x).all():
             raise ValueError(f"{self.name}: non-finite features at {tail.index[-1]}")
         close = float(tail["close"].iloc[-1])
@@ -600,4 +636,24 @@ def inner_validation(
         },
         "seed_spread": max(same) - min(same),
         "gap_to_runner_up": ranked[1] - ranked[0] if len(ranked) > 1 else None,
+    }
+
+
+def inner_score(
+    histories: Mapping[str, pd.DataFrame], settings: TreeSettings
+) -> dict[str, Any]:
+    """The validation CRPS of one fixed configuration on the inner split,
+    for each horizon and averaged over them (V2 spec §3's inner check: the
+    same settings on the V1 and the V2 features). Selects nothing."""
+    losses = []
+    for h in range(1, MAX_HORIZON + 1):
+        train, valid = inner_split(histories, h)
+        booster = train_booster(train, settings)
+        losses.append(crps(booster.inplace_predict(valid.x), valid.y))
+    return {
+        "features": list(train.features),
+        "train_rows": train.counts(),
+        "valid_rows": valid.counts(),
+        "valid_crps": float(np.mean(losses)),
+        "by_horizon": losses,
     }

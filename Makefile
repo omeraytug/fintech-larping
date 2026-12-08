@@ -2,6 +2,7 @@
 	db-up db-down db-shell db-init mlflow-up mlflow-down mlflow-logs ingest snapshot backtest-baselines backtest-naive-vol60 report-baselines \
 	timesfm-download backtest-timesfm kronos-download backtest-kronos kronos-ft-validate backtest-kronos-ft xgboost-validate backtest-xgboost \
 	report-v1 report-v1-clean \
+	xgboost-inner-check backtest-v2-baselines backtest-xgboost-v2 report-v2 report-v2-vs-v1 \
 	notebooks-strip notebooks-run
 
 # Unit tests: no database, MLflow server, torch or checkpoint needed.
@@ -128,7 +129,7 @@ backtest-kronos-ft: kronos-download
 # --- XGBoost (M10; CPU, no extra group) ---------------------------------------
 
 # The pre-registered inner validation (spec §3) on data up to 2021: 8 fits x
-# 20 horizons scored at 5 round counts, then 2 extra seeds (~15 min).
+# 20 horizons scored at 5 round counts, then 2 extra seeds (~5 min).
 xgboost-validate:
 	uv run fintech-larper xgboost-validate
 
@@ -147,6 +148,31 @@ report-v1:
 # Only origins after Kronos's pretraining cutoff (spec §7): Kronos's headline.
 report-v1-clean:
 	uv run fintech-larper report $(V1_MODELS) --input-version V1 --origins-from 2024-07-01
+
+# --- V2: OHLCV (docs/V2_EXPERIMENT_SPEC.md) ----------------------------------
+
+# Reported only: V1's tree settings on the inner split, V1 vs V2 features.
+xgboost-inner-check:
+	uv run fintech-larper xgboost-inner-check
+
+# Naive and naive-vol60 ignore volume; stored under V2 so V2 models can be
+# scored against them.
+backtest-v2-baselines:
+	uv run fintech-larper backtest naive naive-vol60 --input-version V2
+
+backtest-xgboost-v2:
+	uv run fintech-larper backtest xgboost --input-version V2
+
+V2_MODELS := naive-vol60 xgboost
+
+report-v2:
+	uv run fintech-larper report $(V2_MODELS) --input-version V2
+	uv run fintech-larper report $(V2_MODELS) --input-version V2 --origins-from 2024-07-01
+
+# The primary V2 comparison (spec §4): XGBoost V2 paired against XGBoost V1.
+report-v2-vs-v1:
+	uv run fintech-larper report xgboost --baseline xgboost --baseline-input-version V1 --input-version V2
+	uv run fintech-larper report xgboost --baseline xgboost --baseline-input-version V1 --input-version V2 --origins-from 2024-07-01
 
 # --- Notebooks --------------------------------------------------------------
 # Notebooks are committed without outputs (clean diffs); key figures are saved

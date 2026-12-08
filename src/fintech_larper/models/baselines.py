@@ -1,13 +1,14 @@
 """Baselines (Decision #5): naive / random walk, drift, ARIMA, and naive with
 intervals scaled by recent volatility.
 
-All three model the **log** close price with statsforecast and transform the
-forecast back with exp(). In price space, a variance estimated over
+Naive, drift and ARIMA model the **log** close price with statsforecast and
+transform the forecast back with exp(). In price space, a variance estimated over
 2016-2026 would mix NVDA's $0.02 daily moves with its $3 moves and give
 meaningless intervals; log prices keep the scale stable (EDA findings §6, §8).
 The Gaussian intervals in log space become log-normal intervals in price
 space, and the median maps to exp(mean), so the naive median is exactly the
-last close.
+last close. naive-vol60 computes its Gaussian log-price quantiles directly,
+with the same log-normal mapping.
 """
 
 from statistics import NormalDist
@@ -21,6 +22,7 @@ from fintech_larper.config import QUANTILES
 from fintech_larper.models.base import Forecaster
 
 LEVELS = (50, 80, 90, 95)
+_Z = np.array([NormalDist().inv_cdf(q) for q in QUANTILES])  # standard normal
 # statsforecast interval keys in the order of QUANTILES.
 _KEYS = (
     [f"lo-{lv}" for lv in reversed(LEVELS)] + ["mean"] + [f"hi-{lv}" for lv in LEVELS]
@@ -78,9 +80,8 @@ class VolScaledNaiveForecaster(Forecaster):
         if len(close) <= self.window:
             raise ValueError(f"{self.name} needs {self.window + 1} sessions")
         sigma = np.std(np.diff(100 * np.log(close)), ddof=1)
-        z = np.array([NormalDist().inv_cdf(t) for t in QUANTILES])
         steps = np.arange(1, horizon + 1)[:, None]
-        return close[-1] * np.exp(z * sigma * np.sqrt(steps) / 100)
+        return close[-1] * np.exp(_Z * sigma * np.sqrt(steps) / 100)
 
 
 class DriftForecaster(Forecaster):

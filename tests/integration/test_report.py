@@ -11,6 +11,7 @@ from fintech_larper.evaluation.metrics import QUANTILE_COLUMNS
 from fintech_larper.evaluation.report import (
     attach_actuals,
     build_report,
+    load_comparison,
     load_forecasts,
 )
 from fintech_larper.evaluation.runner import run_backtest
@@ -66,5 +67,41 @@ def test_report_from_stored_forecasts(engine: Engine, bars) -> None:
     report = build_report(
         attach_actuals(df, bars), "V1", models=["naive", "drift"], reps=50
     )
+    naive = report.skill[report.skill["model"] == "naive"]
+    assert naive["estimate"].to_numpy() == pytest.approx(1.0)
+
+
+def test_a_baseline_from_another_input_version(engine: Engine, bars) -> None:
+    run_backtest(
+        engine, NaiveForecaster, bars, "test-sha", "V1", TICKERS, TRAIN_END, EVAL_END
+    )
+    run_backtest(
+        engine, NaiveForecaster, bars, "test-sha", "V2", TICKERS, TRAIN_END, EVAL_END
+    )
+    run_backtest(
+        engine, DriftForecaster, bars, "test-sha", "V2", TICKERS, TRAIN_END, EVAL_END
+    )
+    versions = {"naive": "1", "drift": "1"}
+
+    same, label = load_comparison(engine, ["drift"], "naive", versions, "V2")
+    assert label == "naive" and set(same["model"]) == {"naive", "drift"}
+
+    df, label = load_comparison(
+        engine, ["naive", "drift"], "naive", versions, "V2", "V1"
+    )
+    assert label == "naive@V1"
+    assert df.groupby("model").size().to_dict() == {
+        "naive@V1": len(TICKERS) * 44 * 20,
+        "naive": len(TICKERS) * 44 * 20,
+        "drift": len(TICKERS) * 44 * 20,
+    }
+    report = build_report(
+        attach_actuals(df, bars),
+        "V2",
+        baseline=label,
+        models=[label, "naive", "drift"],
+        reps=50,
+    )
+    # Naive ignores volume: its V2 forecasts equal its V1 forecasts.
     naive = report.skill[report.skill["model"] == "naive"]
     assert naive["estimate"].to_numpy() == pytest.approx(1.0)

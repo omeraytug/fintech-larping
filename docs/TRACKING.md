@@ -53,7 +53,9 @@ inner validation (see the end of this section).
   - cost: `backtest.wall_seconds`, `backtest.fits`, `backtest.crossed_quantiles`. These cover the latest backtest that wrote forecasts. An interrupted and resumed backtest spreads its cost over several runs, which you can see in `V1-backtest`.
 
 **Inner validations** (`make kronos-ft-validate` → `V1-kronos-ft-validation`,
-`make xgboost-validate` → `V1-xgboost-validation`) get one run each:
+`make xgboost-validate` → `V1-xgboost-validation`) get one run each. So does
+V2's inner check (`make xgboost-inner-check` → `V2-xgboost-inner-check`),
+with the V1 and V2 validation CRPS and their difference as metrics:
 
 - **Tags:** git SHA, hardware.
 - **Params:** snapshot sha256, the selected configuration, and the training

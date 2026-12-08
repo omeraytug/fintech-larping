@@ -27,12 +27,15 @@ from fintech_larper.models.xgb import (
     LOOKBACK,
     RECORD,
     SEED_REPEATS,
+    VOLUME_FEATURES,
     TreeSettings,
     XGBoostForecaster,
     crps,
     examples,
     feature_frame,
+    feature_names,
     gaussian_reference,
+    inner_score,
     inner_split,
     inner_validation,
     pooled_rows,
@@ -380,3 +383,117 @@ def test_inner_validation_runs_the_grid_then_the_extra_seeds(
     reference = [gaussian_reference(inner_split(long_pool, h)[1]) for h in (1, 20)]
     assert summary["gaussian_by_horizon"][0] == pytest.approx(reference[0])
     assert summary["gaussian_by_horizon"][-1] == pytest.approx(reference[1])
+
+
+def test_inner_score_equals_the_grid_entry_with_the_same_settings(
+    long_pool, monkeypatch
+) -> None:
+    monkeypatch.setattr(xgb, "GRID_DEPTHS", (TINY.max_depth,))
+    monkeypatch.setattr(xgb, "GRID_MIN_CHILD_WEIGHTS", (TINY.min_child_weight,))
+    monkeypatch.setattr(xgb, "GRID_ROUNDS", (TINY.rounds,))
+    entry = inner_validation(long_pool)["results"][0]
+    score = inner_score(long_pool, TINY)
+    assert score["valid_crps"] == pytest.approx(entry["valid_crps"], rel=1e-12)
+    assert score["features"] == list(FEATURES)
+
+
+# --- V2: volume features (V2 spec §3) ---------------------------------------------
+
+
+@pytest.fixture
+def pool_v2() -> dict[str, pd.DataFrame]:
+    return {
+        t: stock_frame(date(2023, 1, 3), date(2024, 9, 1), seed=i, input_version="V2")
+        for i, t in enumerate(SYMBOLS)
+    }
+
+
+def test_volume_adds_three_features_and_changes_nothing_else(pool, pool_v2) -> None:
+    v1, v2 = pool["NVDA"], pool_v2["NVDA"]
+    assert feature_names(v1.columns) == FEATURES
+    assert feature_names(v2.columns) == FEATURES + VOLUME_FEATURES
+    table = feature_frame(v2)
+    pd.testing.assert_frame_equal(table[list(FEATURES)], feature_frame(v1))
+    for h in (1, 20):
+        assert examples(v2, h).index.equals(examples(v1, h).index)
+
+
+def test_volume_feature_definitions(pool_v2) -> None:
+    frame = pool_v2["NVDA"]
+    table = feature_frame(frame)
+    v = frame["volume"].to_numpy(dtype=float)
+    t = 150
+    base = v[t - 59 : t + 1].mean()
+    assert table["volume1"].iloc[t] == pytest.approx(np.log(v[t] / base))
+    assert table["volume5"].iloc[t] == pytest.approx(
+        np.log(v[t - 4 : t + 1].mean() / base)
+    )
+    assert table["volume20"].iloc[t] == pytest.approx(
+        np.log(v[t - 19 : t + 1].mean() / base)
+    )
+    # Ratios: a stock's share count does not matter.
+    scaled = feature_frame(frame.assign(volume=frame["volume"] * 7.0))
+    np.testing.assert_allclose(
+        scaled[list(VOLUME_FEATURES)],
+        table[list(VOLUME_FEATURES)],
+        rtol=1e-12,
+        atol=1e-12,
+    )
+    # A forecast's 61-session tail gives the same features as the full history.
+    tail = feature_frame(frame.iloc[t - LOOKBACK + 1 : t + 1]).iloc[-1]
+    names = list(feature_names(frame.columns))
+    assert np.array_equal(tail[names].to_numpy(), table[names].iloc[t].to_numpy())
+
+
+def test_volume_must_be_positive(pool_v2) -> None:
+    frame = pool_v2["NVDA"].copy()
+    frame.iloc[10, frame.columns.get_loc("volume")] = 0
+    with pytest.raises(ValueError, match="volume must be positive"):
+        feature_frame(frame)
+
+
+def test_pooled_stocks_must_share_their_inputs(pool, pool_v2) -> None:
+    mixed = dict(pool) | {"NVDA": pool_v2["NVDA"]}
+    with pytest.raises(ValueError, match="same input columns"):
+        pooled_rows(mixed, 1)
+
+
+def test_v2_boosters_use_volume_and_are_cached_apart(tmp_path, pool, pool_v2) -> None:
+    cut = pd.Timestamp(TEST_TRAIN_END)
+    up1 = {t: f.loc[:cut] for t, f in pool.items()}
+    up2 = {t: f.loc[:cut] for t, f in pool_v2.items()}
+    m1, m2 = model(tmp_path), model(tmp_path)
+    m1.fit_pooled(up1)
+    m2.fit_pooled(up2)
+    assert len(list(tmp_path.rglob(RECORD))) == 2
+    assert m1._boosters[0].feature_names == list(FEATURES)
+    assert m2._boosters[0].feature_names == list(FEATURES + VOLUME_FEATURES)
+    assert not np.allclose(m1.predict(up1["NVDA"], H), m2.predict(up2["NVDA"], H))
+
+
+def test_future_volume_reaches_no_earlier_forecast(tmp_path, pool_v2) -> None:
+    origins = origins_of(pool_v2["NVDA"])
+    cut = origins[len(origins) // 2]
+    rng = np.random.default_rng(2)
+    poisoned = {}
+    for t, f in pool_v2.items():
+        f = f.astype({"volume": float})
+        after = f.index > cut
+        f.loc[after, "volume"] *= rng.uniform(0.2, 5.0, size=after.sum())
+        poisoned[t] = f
+    clean = forecasts(model(tmp_path / "clean"), pool_v2)
+    dirty = forecasts(model(tmp_path / "dirty"), poisoned)
+    before = clean["origin_date"] <= cut
+    q_clean, q_dirty = np.stack(clean["quantiles"]), np.stack(dirty["quantiles"])
+    assert np.array_equal(q_clean[before], q_dirty[before])
+    assert not np.array_equal(q_clean[~before], q_dirty[~before])
+
+
+def test_inner_score_with_volume_uses_the_same_rows(long_pool) -> None:
+    long_v2 = {
+        t: stock_frame(date(2019, 6, 3), date(2022, 3, 1), seed=i, input_version="V2")
+        for i, t in enumerate(SYMBOLS)
+    }
+    v1, v2 = inner_score(long_pool, TINY), inner_score(long_v2, TINY)
+    assert v2["features"] == list(FEATURES + VOLUME_FEATURES)
+    assert (v2["train_rows"], v2["valid_rows"]) == (v1["train_rows"], v1["valid_rows"])

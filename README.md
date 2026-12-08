@@ -38,6 +38,7 @@ model-appropriate information.
 - [Kronos-base fine-tuned results](docs/KRONOS_FT_RESULTS.md) — fine-tuned on the five stocks; removes the zero-shot defects, level with naive on point forecasts, still worse on the distribution
 - [XGBoost results](docs/XGBOOST_RESULTS.md) — quantile trees on volatility-scaled returns; level with naive on point forecasts, best V1 distribution (beats naive at h1 and h5, calibrated tails)
 - [naive-vol60 results](docs/NAIVE_VOL60_RESULTS.md) — naive with intervals from the last 60 sessions' volatility; accounts for all of XGBoost's CRPS edge averaged over horizons, not its h1 and h5 edge
+- [XGBoost V2 results](docs/XGBOOST_V2_RESULTS.md) — adding volume (V2): the trees use it, but the forecasts barely change; no practical gain over XGBoost V1
 - [Experiment tracking](docs/TRACKING.md) — MLflow server, what each run logs
 
 ## Development
