@@ -4,7 +4,7 @@ Each check is a pure function taking a normalized frame (see `ingest`) and
 returning a `ValidationIssue` or None.
 """
 
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from datetime import date
 
@@ -12,9 +12,9 @@ import pandas as pd
 
 from fintech_larper.calendar import xnys_sessions
 
-PRICE_COLUMNS = ["open", "high", "low", "close", "adj_close"]
-REQUIRED_COLUMNS = [*PRICE_COLUMNS, "volume", "dividends", "stock_splits"]
-MARKET_PRICE_COLUMNS = ["open", "high", "low", "close"]
+PRICE_COLUMNS = ("open", "high", "low", "close", "adj_close")
+REQUIRED_COLUMNS = (*PRICE_COLUMNS, "volume", "dividends", "stock_splits")
+MARKET_PRICE_COLUMNS = ("open", "high", "low", "close")
 MAX_LISTED_DATES = 10
 # A fiscal quarter is about 63 sessions; 2014-2026 gaps between the stocks'
 # earnings were 51-79 (JJSF's annual results in November are followed by Q1
@@ -69,9 +69,9 @@ def _issue_from_mask(
 
 
 def check_missing_values(
-    df: pd.DataFrame, columns: list[str] = REQUIRED_COLUMNS
+    df: pd.DataFrame, columns: Sequence[str] = REQUIRED_COLUMNS
 ) -> ValidationIssue | None:
-    mask = df[columns].isna().any(axis=1)
+    mask = df[list(columns)].isna().any(axis=1)
     return _issue_from_mask(df, mask, "missing_values", "have missing values")
 
 
@@ -81,9 +81,9 @@ def check_duplicate_dates(df: pd.DataFrame) -> ValidationIssue | None:
 
 
 def check_non_positive_prices(
-    df: pd.DataFrame, columns: list[str] = PRICE_COLUMNS
+    df: pd.DataFrame, columns: Sequence[str] = PRICE_COLUMNS
 ) -> ValidationIssue | None:
-    mask = (df[columns] <= 0).any(axis=1)
+    mask = (df[list(columns)] <= 0).any(axis=1)
     return _issue_from_mask(df, mask, "non_positive_prices", "have a price <= 0")
 
 
@@ -215,7 +215,8 @@ def check_earnings_coverage(
     dates = pd.DatetimeIndex(df["session_date"])
     high = EARNINGS_GAP_SESSIONS[1]
     lead = len(xnys_sessions(expected_start, dates.min())) - 1
-    trail = len(xnys_sessions(dates.max(), expected_end)) - 1
+    # A release after the close on the last session maps past expected_end.
+    trail = max(len(xnys_sessions(dates.max(), expected_end)) - 1, 0)
     if lead <= high and trail <= high:
         return None
     return ValidationIssue(
@@ -235,7 +236,7 @@ def validate_earnings(
         return report
 
     checks = (
-        check_missing_values(df, ["session_date", "release_time"]),
+        check_missing_values(df, ("session_date", "release_time")),
         check_duplicate_dates(df),
         check_non_session_dates(df),
         check_earnings_gaps(df),

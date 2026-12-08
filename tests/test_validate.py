@@ -150,3 +150,29 @@ def test_truncated_earnings_history() -> None:
 
 def test_empty_earnings() -> None:
     assert earnings_checks(earnings().iloc[:0]) == {"empty"}
+
+
+def test_last_release_after_the_final_close_is_covered() -> None:
+    # Released after the close on LAST, the event maps to the next session.
+    df = earnings()
+    late = pd.Timestamp("2024-12-30 16:30", tz="America/New_York")
+    df = pd.concat(
+        [
+            df,
+            normalize_earnings(
+                pd.DataFrame(index=pd.DatetimeIndex([late])), "NVDA", START, END
+            ),
+        ],
+        ignore_index=True,
+    )
+    assert df["session_date"].max() > pd.Timestamp(LAST)
+    assert "earnings_coverage" not in earnings_checks(df)
+
+
+def test_two_releases_on_one_reaction_session_are_duplicates() -> None:
+    # Friday after the close and Saturday both first reach Monday's prices.
+    times = pd.DatetimeIndex(["2024-03-01 16:30", "2024-03-02 09:00"])
+    raw = pd.DataFrame(index=times.tz_localize("America/New_York"))
+    df = normalize_earnings(raw, "NVDA", START, END)
+    assert set(df["session_date"]) == {pd.Timestamp("2024-03-04")}
+    assert "duplicate_dates" in earnings_checks(df)

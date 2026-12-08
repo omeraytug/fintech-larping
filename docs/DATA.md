@@ -30,7 +30,7 @@ make report-baselines    # metrics from stored forecasts + snapshot actuals
 | `daily_bars` | One row per (ticker, session_date): OHLC, `adj_close`, volume, dividends, splits |
 | `market_bars` | One row per (symbol, session_date) for `^GSPC` (S&P 500) and `^VIX`: OHLC only (Yahoo reports no VIX volume) |
 | `earnings_events` | One row per (ticker, session_date) of a past earnings release: `release_time` and the session that first reflects it (below) |
-| `ingestion_runs` | Audit log: when, what range, how many rows, status, yfinance version, error |
+| `ingestion_runs` | Audit log: when, what range, which symbols (stocks and market series; the column is named `tickers`), how many rows, status, yfinance version, error |
 | `forecasts` | Raw model forecasts: median `point` + 9 `quantiles` per (model, version, input version, ticker, origin, horizon) |
 | `backtest_runs` | One row per backtest run: model, config, snapshot hash, git SHA, hardware, timing, fits, crossed quantiles |
 

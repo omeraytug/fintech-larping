@@ -163,7 +163,8 @@ def normalize_earnings(
     Yahoo also lists scheduled releases; `end` (exclusive, today by default)
     drops them. EPS columns are discarded (see `earnings_events`).
     """
-    if raw is None or raw.empty:
+    # Only the index is read, so a frame without columns still has events.
+    if raw is None or len(raw) == 0:
         return pd.DataFrame(columns=EARNINGS_COLUMNS)
 
     released = pd.DatetimeIndex(raw.index)

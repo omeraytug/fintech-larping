@@ -197,3 +197,17 @@ def test_export_snapshot_never_overwrites(engine: Engine, tmp_path: Path) -> Non
     with pytest.raises(SnapshotMismatchError, match="never overwritten"):
         export_snapshot(engine, tmp_path, START, END)
     assert content_hash(pd.read_parquet(first.path)) == first.sha256
+
+
+def test_export_snapshot_restores_a_missing_hash_file(
+    engine: Engine, tmp_path: Path
+) -> None:
+    run_ingest(engine, ["NVDA"])
+    first = export_snapshot(engine, tmp_path, START, END)
+    sidecar = first.path.with_suffix(".sha256")
+    sidecar.unlink()
+
+    again = export_snapshot(engine, tmp_path, START, END)
+    assert not again.written
+    assert sidecar.read_text() == f"{first.sha256}  {first.path.name}\n"
+    assert not list(tmp_path.glob("*.partial"))

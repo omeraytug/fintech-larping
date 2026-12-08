@@ -87,16 +87,21 @@ def export_snapshot(
 
     digest = content_hash(df)
     path = out_dir / f"{dataset}_{start:%Y%m%d}_{end:%Y%m%d}.parquet"
-    if path.exists():
+    sidecar = path.with_suffix(".sha256")
+    written = not path.exists()
+    if written:
+        # Write then rename, so an interrupted export leaves no partial file.
+        out_dir.mkdir(parents=True, exist_ok=True)
+        partial = path.with_suffix(".parquet.partial")
+        df.to_parquet(partial, index=False)
+        partial.replace(path)
+    else:
         frozen = content_hash(load_snapshot(path))
         if frozen != digest:
             raise SnapshotMismatchError(
                 f"{path} exists with content hash {frozen}; the database now "
                 f"gives {digest}. Frozen snapshots are never overwritten."
             )
-        return SnapshotInfo(path=path, sha256=digest, rows=len(df), written=False)
-
-    out_dir.mkdir(parents=True, exist_ok=True)
-    df.to_parquet(path, index=False)
-    path.with_suffix(".sha256").write_text(f"{digest}  {path.name}\n")
-    return SnapshotInfo(path=path, sha256=digest, rows=len(df), written=True)
+    if not sidecar.exists():
+        sidecar.write_text(f"{digest}  {path.name}\n")
+    return SnapshotInfo(path=path, sha256=digest, rows=len(df), written=written)
