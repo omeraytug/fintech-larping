@@ -1,4 +1,5 @@
-"""Baselines (Decision #5): naive / random walk, drift, and ARIMA.
+"""Baselines (Decision #5): naive / random walk, drift, ARIMA, and naive with
+intervals scaled by recent volatility.
 
 All three model the **log** close price with statsforecast and transform the
 forecast back with exp(). In price space, a variance estimated over
@@ -9,6 +10,7 @@ space, and the median maps to exp(mean), so the naive median is exactly the
 last close.
 """
 
+from statistics import NormalDist
 from typing import Any
 
 import numpy as np
@@ -52,6 +54,33 @@ class NaiveForecaster(Forecaster):
     def predict(self, history: pd.DataFrame, horizon: int) -> np.ndarray:
         out = Naive().forecast(_log_close(history), h=horizon, level=list(LEVELS))
         return _to_price_quantiles(out, horizon)
+
+
+class VolScaledNaiveForecaster(Forecaster):
+    """Naive with Gaussian intervals scaled by the last 60 sessions'
+    volatility (V1 spec §3): median P(t), quantile τ at horizon h
+    P(t)·exp(z_τ·σ_t·√h / 100), with σ_t the sample std of the last 60
+    daily log returns ×100 (XGBoost's σ_t). Nothing is estimated."""
+
+    name = "naive-vol60"
+    window = 60
+
+    def config(self) -> dict[str, Any]:
+        return {
+            "space": "log",
+            "distribution": "normal",
+            "window": self.window,
+            "sigma": "sample std (n - 1) of the last `window` daily log returns",
+        }
+
+    def predict(self, history: pd.DataFrame, horizon: int) -> np.ndarray:
+        close = history["close"].to_numpy(dtype=float)[-(self.window + 1) :]
+        if len(close) <= self.window:
+            raise ValueError(f"{self.name} needs {self.window + 1} sessions")
+        sigma = np.std(np.diff(100 * np.log(close)), ddof=1)
+        z = np.array([NormalDist().inv_cdf(t) for t in QUANTILES])
+        steps = np.arange(1, horizon + 1)[:, None]
+        return close[-1] * np.exp(z * sigma * np.sqrt(steps) / 100)
 
 
 class DriftForecaster(Forecaster):

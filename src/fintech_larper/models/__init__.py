@@ -5,6 +5,7 @@ from fintech_larper.models.baselines import (
     ArimaForecaster,
     DriftForecaster,
     NaiveForecaster,
+    VolScaledNaiveForecaster,
 )
 from fintech_larper.models.kronos import KronosForecaster
 from fintech_larper.models.kronos_ft import KronosFineTunedForecaster
@@ -15,6 +16,7 @@ MODELS: dict[str, type[Forecaster]] = {
     cls.name: cls
     for cls in (
         NaiveForecaster,
+        VolScaledNaiveForecaster,
         DriftForecaster,
         ArimaForecaster,
         TimesFM3Forecaster,
