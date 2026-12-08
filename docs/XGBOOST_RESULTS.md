@@ -72,8 +72,11 @@ Relative MAE, same origins:
 - **On the median it is level with naive**, like drift and ARIMA. The
   CRPS edge comes from the shape and width of the distribution
   (section 3), not from the point forecast.
-- Its h1 CRPS (0.977) is slightly lower than TimesFM's (0.983); the
-  intervals overlap, and the report has no paired test between two models.
+- Its h1 CRPS (0.977) is slightly lower than TimesFM's (0.983). Paired
+  against TimesFM (`report --baseline timesfm3`), XGBoost's relative CRPS
+  is 0.994 [0.986, 1.002] at h1, 0.987 [0.975, 0.998] \* at h5, 0.967
+  [0.940, 0.998] \* at h20 and 0.975 [0.955, 0.993] \* over all horizons:
+  level at h1, better from h5 on.
 - Over the full period: relative CRPS 0.973 \* / 0.987 \* / 1.001 / 0.992
   and relative MAE 1.001 / 1.001 / 1.002 / 1.002 (h1 / h5 / h20 / h1–20).
   The CRPS edge at h1 and h5 is about the same size over the full period.
@@ -260,10 +263,11 @@ backtest of 117,300 forecasts:
   Kronos-ft's cost.
 - **The volatility-scaled target does much of the work.** On the inner
   validation the scaled Gaussian reference was only 1% behind the selected
-  trees. How much of the backtest edge comes from the scaling alone, and
-  how much from the learned shape, is not measured here. A scaled-Gaussian
-  baseline would measure it; it would be a separately named model, declared
-  before it is run.
+  trees. The `naive-vol60` baseline, declared after these results, measures
+  it in the backtest (`NAIVE_VOL60_RESULTS.md`). Over all horizons the
+  scaling accounts for all of XGBoost's edge (relative CRPS 0.999 against
+  `naive-vol60`). At h1 and h5 XGBoost still beats it, by 2.4% and 1.0% in
+  the clean period.
 - **The median drifts up.** It costs nothing on average here, but it loses
   on the stock that fell most (JJSF). Drift, TimesFM and Kronos-ft also
   over-forecast at h20.
