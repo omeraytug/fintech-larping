@@ -1,5 +1,5 @@
 .PHONY: check lint format test test-integration test-mlflow test-timesfm test-kronos test-all \
-	db-up db-down db-shell db-init mlflow-up mlflow-down mlflow-logs ingest snapshot backtest-baselines report-baselines \
+	db-up db-down db-shell db-init mlflow-up mlflow-down mlflow-logs ingest snapshot backtest-baselines backtest-naive-vol60 report-baselines \
 	timesfm-download backtest-timesfm kronos-download backtest-kronos kronos-ft-validate backtest-kronos-ft xgboost-validate backtest-xgboost \
 	report-v1 report-v1-clean \
 	notebooks-strip notebooks-run
@@ -86,6 +86,10 @@ snapshot:
 backtest-baselines:
 	uv run fintech-larper backtest naive drift arima --input-version V1
 
+# Naive with intervals from the last 60 sessions' volatility (M10, spec §3).
+backtest-naive-vol60:
+	uv run fintech-larper backtest naive-vol60 --input-version V1
+
 # Scores stored forecasts against the snapshot; tables go to data/reports/V1/.
 report-baselines:
 	uv run fintech-larper report naive drift arima --input-version V1
@@ -135,7 +139,7 @@ backtest-xgboost:
 
 # --- Reports over every V1 model (read stored forecasts; no torch needed) -----
 
-V1_MODELS := drift arima timesfm3 kronos-base kronos-base-ft xgboost
+V1_MODELS := drift arima naive-vol60 timesfm3 kronos-base kronos-base-ft xgboost
 
 report-v1:
 	uv run fintech-larper report $(V1_MODELS) --input-version V1

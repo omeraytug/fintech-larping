@@ -1,12 +1,15 @@
+from statistics import NormalDist
+
 import numpy as np
 import pytest
 
 from fintech_larper.config import MEDIAN_INDEX, QUANTILES
-from fintech_larper.models import MODELS
+from fintech_larper.models import MODELS, xgb
 from fintech_larper.models.baselines import (
     ArimaForecaster,
     DriftForecaster,
     NaiveForecaster,
+    VolScaledNaiveForecaster,
 )
 from tests.factories import stock_frame
 
@@ -21,6 +24,7 @@ def history():
 def test_registry() -> None:
     assert set(MODELS) == {
         "naive",
+        "naive-vol60",
         "drift",
         "arima",
         "timesfm3",
@@ -45,7 +49,10 @@ def test_drift_median_is_linear_in_log_space(history) -> None:
     assert steps[0] == pytest.approx(mean_step)
 
 
-@pytest.mark.parametrize("cls", [NaiveForecaster, DriftForecaster, ArimaForecaster])
+@pytest.mark.parametrize(
+    "cls",
+    [NaiveForecaster, VolScaledNaiveForecaster, DriftForecaster, ArimaForecaster],
+)
 def test_quantiles_are_valid_and_widen_with_horizon(cls, history) -> None:
     model = cls()
     model.fit(history)
@@ -73,7 +80,39 @@ def test_arima_forward_uses_new_history_without_refitting(history) -> None:
     assert not np.allclose(q_old, q_new)
 
 
+def test_vol_scaled_naive_keeps_the_naive_median(history) -> None:
+    q = VolScaledNaiveForecaster().predict(history, H)
+    assert (q[:, MEDIAN_INDEX] == history["close"].iloc[-1]).all()
+    naive = NaiveForecaster().predict(history, H)
+    assert q[:, MEDIAN_INDEX] == pytest.approx(naive[:, MEDIAN_INDEX], rel=1e-12)
+
+
+def test_vol_scaled_naive_uses_xgboosts_sigma(history) -> None:
+    """Every quantile is z_τ·σ_t·√h in log %, with σ_t exactly XGBoost's."""
+    q = VolScaledNaiveForecaster().predict(history, H)
+    assert VolScaledNaiveForecaster.window == xgb.SCALE_WINDOW
+    sigma = xgb.scale(history)[-1]
+    z = np.array([NormalDist().inv_cdf(t) for t in QUANTILES])
+    steps = np.sqrt(np.arange(1, H + 1))[:, None]
+    log_moves = 100 * np.log(q / history["close"].iloc[-1])
+    assert log_moves == pytest.approx(z * sigma * steps, rel=1e-12, abs=1e-12)
+
+
+def test_vol_scaled_naive_sees_only_the_last_61_sessions(history) -> None:
+    model = VolScaledNaiveForecaster()
+    q = model.predict(history, H)
+    earlier = history.copy()
+    earlier.iloc[:-61, :] *= 3.0
+    assert np.array_equal(model.predict(earlier, H), q)
+    later = history.copy()
+    later.iloc[-61, history.columns.get_loc("close")] *= 1.05
+    assert not np.allclose(model.predict(later, H), q)
+    with pytest.raises(ValueError, match="needs 61 sessions"):
+        model.predict(history.iloc[-60:], H)
+
+
 def test_refit_schedules_follow_spec() -> None:
     assert NaiveForecaster.refit_every is None
+    assert VolScaledNaiveForecaster.refit_every is None
     assert DriftForecaster.refit_every is None
     assert ArimaForecaster.refit_every == 20

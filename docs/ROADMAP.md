@@ -104,8 +104,13 @@ metric decisions are final and metric changes never require re-running models.
 - [x] `XGBoostForecaster`: pooled, one multi-quantile booster per horizon, volatility-scaled target, 19 scale-free OHLC features; boosters cached per refit and hashed
 - [x] XGBoost inner validation (data ≤ 2021-12-31); selected tree settings recorded in the spec
 - [x] Backtest (run 8), results and leakage review: `XGBOOST_RESULTS.md` (level with naive on MAE; best V1 CRPS, beating naive at h1 and h5; the only model with calibrated 95% tails)
+- [x] Review fixes from the XGBoost PR: the inner-validation record is never overwritten; a cache record must list every booster; direct tests for the cache and the validation CLI
+- [x] Spec: `naive-vol60` baseline, naive with intervals from the last 60 sessions' volatility (committed before its run)
+- [ ] `naive-vol60` backtest; how much of XGBoost's and TimesFM-3's CRPS edge it accounts for
 - [ ] Spec: N-HiTS configuration (committed before any N-HiTS training)
 - [ ] N-HiTS model, inner validation, backtest, results
+
+  Deferred (2026-12-08): N-HiTS is another price-only model, and every V1 model so far is level with naive on MAE. The next steps target what moved the results: interval quality first, then new inputs (V2/V3).
 
 (Likely introduce a Dockerfile for the experiment runtime around here.)
 
