@@ -33,3 +33,22 @@ def next_sessions(after: date | str, count: int) -> pd.DatetimeIndex:
     if len(sessions) < count:
         raise ValueError(f"calendar ends before {count} sessions after {after}")
     return sessions[:count]
+
+
+def reaction_sessions(releases: pd.DatetimeIndex) -> pd.DatetimeIndex:
+    """The first NYSE session whose close is after each release time.
+
+    A release before or during a session counts on that session; one at or
+    after the close (including early closes), or on a non-session day, counts
+    on the next session: the first session whose prices can reflect it.
+    """
+    if releases.tz is None:
+        raise ValueError("release times must be timezone-aware")
+    closes = pd.DatetimeIndex(_xnys().closes)
+    releases = releases.tz_convert("UTC")
+    if len(releases) and releases.min() < _xnys().opens.iloc[0]:
+        raise ValueError("a release time is before the calendar starts")
+    position = closes.searchsorted(releases, side="right")
+    if (position == len(closes)).any():
+        raise ValueError("a release time is after the calendar ends")
+    return pd.DatetimeIndex(_xnys().closes.index[position])

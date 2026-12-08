@@ -56,7 +56,7 @@ make db-up             # start PostgreSQL (Docker Compose)
 make db-init           # create tables
 make ingest            # load market data from Yahoo Finance
 make test-integration  # tests that need the database
-make snapshot          # export the frozen snapshot experiments read
+make snapshot          # export the frozen snapshots experiments read
 make backtest-baselines  # run naive, drift, ARIMA walk-forward backtests
 make report-baselines    # score them (V1 spec §5); tables to data/reports/V1/
 make mlflow-up           # MLflow UI on http://localhost:5001 (tracking: TRACKING.md)

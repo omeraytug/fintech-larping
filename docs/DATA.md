@@ -1,11 +1,12 @@
 # Data Pipeline
 
 ```text
-Yahoo Finance → yfinance → normalize → validate → PostgreSQL (daily_bars)
+Yahoo Finance → yfinance → normalize → validate → PostgreSQL
+                                                  (daily_bars, market_bars, earnings_events)
                                                         ↓
-                                     load_bars() → EDA / models / evaluation
+                       load_bars() / load_market() / load_earnings() → EDA / models / evaluation
                                                         ↓
-                                     frozen Parquet snapshot (+ sha256)
+                                     frozen Parquet snapshots (+ sha256), one per dataset
 ```
 
 ## Running it
@@ -14,8 +15,8 @@ Yahoo Finance → yfinance → normalize → validate → PostgreSQL (daily_bars
 cp .env.example .env   # then set POSTGRES_PASSWORD (any local password)
 make db-up             # start PostgreSQL in Docker
 make db-init           # create tables, seed the 5 tickers (idempotent)
-make ingest            # fetch 2016 → yesterday, validate, upsert
-make snapshot          # export 2016 → 2026-10-02 to data/snapshots/
+make ingest            # fetch bars, market series, earnings; validate, upsert
+make snapshot          # export bars, market (2016 →) and earnings (2014 →) to 2026-10-02
 make db-shell          # psql into the database
 make backtest-baselines  # naive, drift, ARIMA over all origins (reads the snapshot)
 make report-baselines    # metrics from stored forecasts + snapshot actuals
@@ -27,7 +28,9 @@ make report-baselines    # metrics from stored forecasts + snapshot actuals
 |---|---|
 | `tickers` | The stock basket (seeded from `config.py`) |
 | `daily_bars` | One row per (ticker, session_date): OHLC, `adj_close`, volume, dividends, splits |
-| `ingestion_runs` | Audit log: when, what range, how many rows, status, yfinance version, error |
+| `market_bars` | One row per (symbol, session_date) for `^GSPC` (S&P 500) and `^VIX`: OHLC only (Yahoo reports no VIX volume) |
+| `earnings_events` | One row per (ticker, session_date) of a past earnings release: `release_time` and the session that first reflects it (below) |
+| `ingestion_runs` | Audit log: when, what range, which symbols (stocks and market series; the column is named `tickers`), how many rows, status, yfinance version, error |
 | `forecasts` | Raw model forecasts: median `point` + 9 `quantiles` per (model, version, input version, ticker, origin, horizon) |
 | `backtest_runs` | One row per backtest run: model, config, snapshot hash, git SHA, hardware, timing, fits, crossed quantiles |
 
@@ -42,12 +45,63 @@ make report-baselines    # metrics from stored forecasts + snapshot actuals
   bar for a session that has not closed yet is never stored.
 - **Session dates are New York dates.** yfinance timestamps are converted to
   `America/New_York` before taking the date.
+- **One run, three datasets.** A run fetches the stocks' bars and the market
+  series for `[start, end)` and the stocks' earnings releases from
+  `EARNINGS_START` (2014-01-01, so the first origins see a full year of
+  earlier events). All three must pass validation before anything is written.
+- **Market series follow the NYSE calendar.** Cboe publishes VIX on some days
+  the NYSE is closed (2026-05-25, 09-07 and 11-26); those rows are dropped and
+  logged.
+- **Earnings: timing only, past only.** Yahoo also lists scheduled releases;
+  only releases before `end` are stored. EPS estimates, reported EPS and
+  surprises are discarded: Yahoo revises them after the fact.
+- **Earnings session rule.** An event's `session_date` is the first NYSE
+  session whose close is after the release: before or during a session counts
+  on that session; at or after the close (4 pm, or 1 pm on early-close days),
+  overnight or on a non-session day counts on the next session.
 
 ## Validation checks
 
 Missing values, duplicate dates, non-positive prices, negative volume,
 High/Low consistency, rows on non-trading days, and **missing XNYS sessions**
 across the whole requested range (via `exchange_calendars`).
+
+Market series get the same checks except volume. Earnings events are checked
+for missing values, duplicate and non-session dates, **gaps between
+consecutive events outside 42–84 sessions** (a quarter is about 63; the
+2014–2026 gaps were 51–79, the short ones being JJSF's November annual
+results followed by Q1 in late January), and **coverage**: at most 84
+sessions from the range start to the first event and from the last event to
+the range end.
+
+## Earnings dates: what is known when
+
+Yahoo gives the date and time each release happened, not when the date was
+announced. The companies announce dates only a few weeks ahead. Sessions from
+the company's "date set" press release to the first session that reflects the
+results:
+
+| Release | Announced | First reacting session | Sessions |
+|---|---|---|---|
+| NVDA Q4 FY26 | 2026-01-28 | 2026-02-26 | 20 |
+| NVDA Q1 FY27 | 2026-04-29 | 2026-05-21 | 16 |
+| NVDA Q2 FY27 | 2026-07-29 | 2026-08-27 | 21 |
+| NVDA Q3 FY27 | 2026-10-28 | 2026-11-18 | 15 |
+| FDS Q1 FY27 | 2026-11-23 | 2026-12-17 | 17 |
+| HAE Q1 FY27 | 2026-07-08 | 2026-08-06 | 21 |
+
+Sources: NVIDIA's "Sets Conference Call" releases on nvidianews.nvidia.com
+(the Q1 and Q3 FY27 pages read directly), FactSet's and Haemonetics' "date
+set" releases (via search). Forecasts reach 20 sessions ahead, so a release
+date is often not public at the origin of a forecast whose window contains
+it. **Models may use only events whose `session_date` is on or before the
+origin.** A next date can be estimated from past events alone, e.g. the same
+quarter a year earlier plus 364 days: over 2016–2026 that is off by a median
+of 0–3 sessions per stock, at most 10.
+
+Yahoo's dates agree with every company release checked: NVDA's four 2026
+reports (02-25, 05-20, 08-26, 11-17), FDS 2026-09-30, HAE 2026-08-06,
+XOM 2026-10-30 and JJSF 2026-11-18.
 
 ## Price columns
 
@@ -64,3 +118,16 @@ depend on the Parquet library version.
 | Snapshot | Range | Rows | sha256 | Created |
 |---|---|---|---|---|
 | `bars_20160101_20261002.parquet` | 2016-01-04 → 2026-10-02 | 13,515 | `80e8a054424d868cfd4c6ae291948f63a9ccc309aac0ca4707f256346e01b4e3` | 2026-12-05, yfinance 1.7.0 |
+| `market_20160101_20261002.parquet` | 2016-01-04 → 2026-10-02 | 5,406 | `0c9dae9052aa0eb39ad5fff16ed3be60d1e65a0136710f771dc561ea96acbed5` | 2026-12-09, yfinance 1.7.0 |
+| `earnings_20140101_20261002.parquet` | 2014-01-27 → 2026-09-30 | 255 | `2c7d9823a3ed9959e2b51b24b34ba4c8aa5ed4941120b4b0dc1aeefdb8aedbc3` | 2026-12-09, yfinance 1.7.0 |
+
+Each dataset is its own file, so adding one never changes another's hash.
+`snapshot` never overwrites a frozen file: an identical export leaves it as it
+is, a different one is refused. The market series cover exactly the bars'
+2,703 sessions; the earnings file has 51 events per stock (the earnings range
+applies to `session_date`).
+
+On 2026-12-09 a fresh ingest gave bars that differ from the frozen file in
+`adj_close` only (7,949 rows of FDS, JJSF, NVDA and XOM, relative change
+< 1e-6, from Yahoo re-applying dividend adjustments); `close`, the target, is
+unchanged. The bars export was refused and the frozen file kept.

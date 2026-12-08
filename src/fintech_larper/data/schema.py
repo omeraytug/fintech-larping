@@ -77,6 +77,45 @@ daily_bars = Table(
     ),
 )
 
+# Market context (V3 data): index levels, not forecast targets. Prices only;
+# Yahoo reports no volume for ^VIX.
+market_bars = Table(
+    "market_bars",
+    metadata,
+    Column("symbol", Text, primary_key=True),
+    Column("session_date", Date, primary_key=True),
+    Column("open", Double, nullable=False),
+    Column("high", Double, nullable=False),
+    Column("low", Double, nullable=False),
+    Column("close", Double, nullable=False),
+    Column("ingestion_run_id", BigInteger, ForeignKey("ingestion_runs.id")),
+    Column(
+        "ingested_at",
+        DateTime(timezone=True),
+        nullable=False,
+        server_default=func.now(),
+    ),
+)
+
+# Past earnings releases (V3 data). `session_date` is the first session whose
+# close follows the release, the first one whose prices can reflect it. Only
+# the timing is stored: Yahoo's EPS estimates and surprises are revised after
+# the fact, so they are not information a model could have had.
+earnings_events = Table(
+    "earnings_events",
+    metadata,
+    Column("ticker", Text, ForeignKey("tickers.symbol"), primary_key=True),
+    Column("session_date", Date, primary_key=True),
+    Column("release_time", DateTime(timezone=True), nullable=False),
+    Column("ingestion_run_id", BigInteger, ForeignKey("ingestion_runs.id")),
+    Column(
+        "ingested_at",
+        DateTime(timezone=True),
+        nullable=False,
+        server_default=func.now(),
+    ),
+)
+
 # Raw forecasts: metrics are computed later from these rows, so changing a
 # metric never requires re-running a model.
 forecasts = Table(
