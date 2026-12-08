@@ -144,3 +144,22 @@ def test_period_is_shown_in_the_header(report) -> None:
     assert "origins from 2024-07-01" in format_report(
         replace(report, origins_from="2024-07-01")
     )
+
+
+def test_comparison_sources_label_a_baseline_from_another_input_version() -> None:
+    from fintech_larper.evaluation.report import comparison_sources
+
+    assert comparison_sources(["drift", "naive"], "naive", "V1") == {
+        "naive": ("naive", "V1"),
+        "drift": ("drift", "V1"),
+    }
+    assert comparison_sources(["xgboost"], "xgboost", "V2", "V2") == {
+        "xgboost": ("xgboost", "V2")
+    }
+    sources = comparison_sources(["xgboost", "naive-vol60"], "xgboost", "V2", "V1")
+    assert sources == {
+        "xgboost@V1": ("xgboost", "V1"),
+        "xgboost": ("xgboost", "V2"),
+        "naive-vol60": ("naive-vol60", "V2"),
+    }
+    assert next(iter(sources)) == "xgboost@V1"  # the baseline comes first

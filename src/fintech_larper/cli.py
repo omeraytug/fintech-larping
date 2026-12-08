@@ -285,6 +285,7 @@ def cmd_report(args: argparse.Namespace) -> int:
     from fintech_larper.evaluation.report import (
         attach_actuals,
         build_report,
+        comparison_sources,
         cost_table,
         format_report,
         load_comparison,
@@ -301,18 +302,16 @@ def cmd_report(args: argparse.Namespace) -> int:
     bars = load_snapshot(args.snapshot, expected)
     sha = expected or content_hash(bars)
     engine = get_engine()
-    baseline_version = args.baseline_input_version or args.input_version
-    fc, baseline = load_comparison(
-        engine,
-        args.models,
-        args.baseline,
-        {n: MODELS[n].version for n in [args.baseline, *args.models]},
-        args.input_version,
-        baseline_version,
-        args.tickers,
+    # {label: (model, input version)}; a baseline from another input version
+    # is labelled "<name>@<version>".
+    sources = comparison_sources(
+        args.models, args.baseline, args.input_version, args.baseline_input_version
     )
-    names = list(dict.fromkeys([baseline, *args.models]))  # baseline first
-    current = [n for n in names if n != baseline or baseline == args.baseline]
+    names = list(sources)  # baseline first
+    baseline = names[0]
+    fc = load_comparison(
+        engine, sources, {n: m.version for n, m in MODELS.items()}, args.tickers
+    )
     stored = fc.groupby("model").size().to_dict()
     out_dir = args.out_dir / args.input_version
     if baseline != "naive":
@@ -337,13 +336,9 @@ def cmd_report(args: argparse.Namespace) -> int:
     )
     report.pull = pull_table(joined, bars, reps=args.reps, seed=args.seed)
     runs = {
-        n: latest_backtest(engine, n, MODELS[n].version, args.input_version)
-        for n in current
+        label: latest_backtest(engine, name, MODELS[name].version, version)
+        for label, (name, version) in sources.items()
     }
-    if baseline not in runs:
-        runs[baseline] = latest_backtest(
-            engine, args.baseline, MODELS[args.baseline].version, baseline_version
-        )
     report.cost = cost_table(runs, stored)
     report.origins_from = args.origins_from.isoformat() if args.origins_from else None
     print(format_report(report))
@@ -353,19 +348,21 @@ def cmd_report(args: argparse.Namespace) -> int:
 
     tracker = _tracker(args)
     if tracker is not None:
-        parent = _track_report(tracker, runs, report, written, sha, args)
+        parent = _track_report(tracker, runs, sources, report, written, sha, args)
         print(f"MLflow: logged report run {parent} ({len(names)} model runs)")
     return 0
 
 
-def _track_report(tracker, runs, report, written, snapshot_sha256, args) -> str:
+def _track_report(
+    tracker, runs, sources, report, written, snapshot_sha256, args
+) -> str:
     from fintech_larper.evaluation.runner import current_git_sha
     from fintech_larper.models import MODELS
     from fintech_larper.tracking import track_report
 
     model_params, model_metrics = {}, {}
     for name in report.models:
-        version = MODELS[name.split("@")[0]].version
+        version = MODELS[sources[name][0]].version
         run = runs[name]
         params = {"model_version": version}
         if run is not None:

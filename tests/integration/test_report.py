@@ -11,6 +11,7 @@ from fintech_larper.evaluation.metrics import QUANTILE_COLUMNS
 from fintech_larper.evaluation.report import (
     attach_actuals,
     build_report,
+    comparison_sources,
     load_comparison,
     load_forecasts,
 )
@@ -72,34 +73,34 @@ def test_report_from_stored_forecasts(engine: Engine, bars) -> None:
 
 
 def test_a_baseline_from_another_input_version(engine: Engine, bars) -> None:
-    run_backtest(
-        engine, NaiveForecaster, bars, "test-sha", "V1", TICKERS, TRAIN_END, EVAL_END
-    )
-    run_backtest(
-        engine, NaiveForecaster, bars, "test-sha", "V2", TICKERS, TRAIN_END, EVAL_END
-    )
-    run_backtest(
-        engine, DriftForecaster, bars, "test-sha", "V2", TICKERS, TRAIN_END, EVAL_END
-    )
+    for version, cls in (
+        ("V1", NaiveForecaster),
+        ("V2", NaiveForecaster),
+        ("V2", DriftForecaster),
+    ):
+        run_backtest(
+            engine, cls, bars, "test-sha", version, TICKERS, TRAIN_END, EVAL_END
+        )
     versions = {"naive": "1", "drift": "1"}
 
-    same, label = load_comparison(engine, ["drift"], "naive", versions, "V2")
-    assert label == "naive" and set(same["model"]) == {"naive", "drift"}
-
-    df, label = load_comparison(
-        engine, ["naive", "drift"], "naive", versions, "V2", "V1"
+    same = load_comparison(
+        engine, comparison_sources(["drift"], "naive", "V2"), versions
     )
-    assert label == "naive@V1"
+    assert set(same["model"]) == {"naive", "drift"}
+
+    sources = comparison_sources(["naive", "drift"], "naive", "V2", "V1")
+    df = load_comparison(engine, sources, versions)
+    n = len(TICKERS) * 44 * 20
     assert df.groupby("model").size().to_dict() == {
-        "naive@V1": len(TICKERS) * 44 * 20,
-        "naive": len(TICKERS) * 44 * 20,
-        "drift": len(TICKERS) * 44 * 20,
+        "naive@V1": n,
+        "naive": n,
+        "drift": n,
     }
     report = build_report(
         attach_actuals(df, bars),
         "V2",
-        baseline=label,
-        models=[label, "naive", "drift"],
+        baseline="naive@V1",
+        models=list(sources),
         reps=50,
     )
     # Naive ignores volume: its V2 forecasts equal its V1 forecasts.
