@@ -207,9 +207,17 @@ def _track_validation(
 
 def cmd_xgboost_validate(args: argparse.Namespace) -> int:
     """The pre-registered inner validation of XGBoost (spec §3), on the CPU
-    (about 15 minutes). It always starts over; results go to `--out`."""
+    (about 5 minutes). Results go to `--out`, which must not exist yet: it is
+    the record behind the selected tree settings."""
     import json
     import time
+
+    if args.out.exists():
+        print(
+            f"{args.out} already holds an inner validation. Move it away to start over",
+            file=sys.stderr,
+        )
+        return 1
 
     from fintech_larper.data.snapshot import load_snapshot
     from fintech_larper.evaluation.runner import _hardware, current_git_sha, stock_frame
