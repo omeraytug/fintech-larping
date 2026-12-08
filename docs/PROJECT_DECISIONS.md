@@ -75,6 +75,10 @@ The forecasting target remains future `Close` in every version.
 All baselines will use the same walk-forward evaluation framework and
 forecast horizons as the main models.
 
+Added in M10 (2026-12-08): `naive-vol60`, naive with intervals scaled by
+the last 60 sessions' volatility, to measure how much of a model's
+interval edge comes from that alone (`V1_EXPERIMENT_SPEC.md` §3).
+
 ## 6. General-Purpose Foundation Model
 
 **Decision:** Use **TimesFM-3**.
