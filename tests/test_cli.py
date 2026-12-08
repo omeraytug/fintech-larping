@@ -9,6 +9,14 @@ def test_xgboost_validate_never_overwrites_its_record(tmp_path, capsys) -> None:
     assert "Move it away" in capsys.readouterr().err
 
 
+def test_xgboost_inner_check_never_overwrites_its_record(tmp_path, capsys) -> None:
+    out = tmp_path / "xgboost-inner-check.json"
+    out.write_text("{}")
+    assert cli.main(["xgboost-inner-check", "--out", str(out), "--no-track"]) == 1
+    assert out.read_text() == "{}"
+    assert "Move it away" in capsys.readouterr().err
+
+
 class FakeTracker:
     def __init__(self) -> None:
         self.calls: list[tuple] = []

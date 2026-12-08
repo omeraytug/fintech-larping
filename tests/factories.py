@@ -45,13 +45,18 @@ def bars(start: date = date(2024, 1, 2), end: date = date(2024, 2, 1)) -> pd.Dat
 
 
 def stock_frame(
-    start: date = date(2024, 1, 2), end: date = date(2024, 7, 1), seed: int = 0
+    start: date = date(2024, 1, 2),
+    end: date = date(2024, 7, 1),
+    seed: int = 0,
+    input_version: str = "V1",
 ) -> pd.DataFrame:
-    """One stock's OHLC history indexed by session_date (the model input)."""
+    """One stock's history indexed by session_date, with the columns of
+    `input_version` (the model input; V2 adds volume)."""
+    from fintech_larper.config import INPUT_COLUMNS
     from fintech_larper.data.ingest import normalize_history
 
     df = normalize_history(raw_yfinance_history(start, end, seed=seed), "TEST")
-    return df.set_index("session_date")[["open", "high", "low", "close"]]
+    return df.set_index("session_date")[list(INPUT_COLUMNS[input_version])]
 
 
 def in_memory_forecasts(
