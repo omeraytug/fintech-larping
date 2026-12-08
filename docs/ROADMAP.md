@@ -118,7 +118,8 @@ metric decisions are final and metric changes never require re-running models.
 
 - [x] V2 spec (`V2_EXPERIMENT_SPEC.md`), XGBoost first: V1 plus 3 volume features, V1's tree settings, paired against XGBoost V1 (committed before any V2 training)
 - [x] Report: a baseline from another input version (`report --baseline-input-version`)
-- [ ] XGBoost V2 inner check, backtest, results
+- [x] XGBoost V2 inner check, backtest (run 12) and results: `XGBOOST_V2_RESULTS.md` (volume changes nothing that matters: CRPS 0.9992 against XGBoost V1 over all horizons, median unchanged)
+- [ ] V3 inputs: information not in a stock's own prices (market index, VIX, earnings dates); needs a data check and a new snapshot
 - [ ] V1 results write-up
 
 ## Later
