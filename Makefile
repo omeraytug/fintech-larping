@@ -3,6 +3,8 @@
 	timesfm-download backtest-timesfm kronos-download backtest-kronos kronos-ft-validate backtest-kronos-ft xgboost-validate backtest-xgboost \
 	report-v1 report-v1-clean \
 	xgboost-inner-check backtest-v2-baselines backtest-xgboost-v2 report-v2 report-v2-vs-v1 \
+	xgboost-inner-check-v3 backtest-v3-baselines backtest-xgboost-v3 xgboost-gain-v3 \
+	report-v3 report-v3-vs-v2 report-v3-vs-v1 \
 	notebooks-strip notebooks-run
 
 # Unit tests: no database, MLflow server, torch or checkpoint needed.
@@ -173,6 +175,44 @@ report-v2:
 report-v2-vs-v1:
 	uv run fintech-larper report xgboost --baseline xgboost --baseline-input-version V1 --input-version V2
 	uv run fintech-larper report xgboost --baseline xgboost --baseline-input-version V1 --input-version V2 --origins-from 2024-07-01
+
+# --- V3: market context and earnings timing (docs/V3_EXPERIMENT_SPEC.md) ----
+# Every V3 command also reads and verifies the market and earnings snapshots.
+
+# Reported only: V1's tree settings on the inner split, V2 vs V3 features.
+xgboost-inner-check-v3:
+	uv run fintech-larper xgboost-inner-check --input-versions V2 V3
+
+# Naive and naive-vol60 read the close only; stored under V3 so V3 models can
+# be scored against them.
+backtest-v3-baselines:
+	uv run fintech-larper backtest naive naive-vol60 --input-version V3
+
+backtest-xgboost-v3:
+	uv run fintech-larper backtest xgboost --input-version V3
+
+# Feature-group share of gain over the backtest's cached refits (spec §4).
+xgboost-gain-v3:
+	uv run fintech-larper xgboost-gain --input-version V3
+
+V3_MODELS := naive-vol60 xgboost
+
+# Against naive, and against naive-vol60 (the bar XGBoost has to clear).
+report-v3:
+	uv run fintech-larper report $(V3_MODELS) --input-version V3
+	uv run fintech-larper report $(V3_MODELS) --input-version V3 --origins-from 2024-07-01
+	uv run fintech-larper report xgboost --baseline naive-vol60 --input-version V3
+	uv run fintech-larper report xgboost --baseline naive-vol60 --input-version V3 --origins-from 2024-07-01
+
+# The primary V3 comparison (spec §4): XGBoost V3 paired against XGBoost V2,
+# with the earnings-window split.
+report-v3-vs-v2:
+	uv run fintech-larper report xgboost --baseline xgboost --baseline-input-version V2 --input-version V3 --earnings-windows
+	uv run fintech-larper report xgboost --baseline xgboost --baseline-input-version V2 --input-version V3 --earnings-windows --origins-from 2024-07-01
+
+report-v3-vs-v1:
+	uv run fintech-larper report xgboost --baseline xgboost --baseline-input-version V1 --input-version V3
+	uv run fintech-larper report xgboost --baseline xgboost --baseline-input-version V1 --input-version V3 --origins-from 2024-07-01
 
 # --- Notebooks --------------------------------------------------------------
 # Notebooks are committed without outputs (clean diffs); key figures are saved

@@ -20,6 +20,8 @@ from fintech_larper.evaluation.bootstrap import (
     ALL_TICKERS,
     BLOCK,
     REPLICATES,
+    block_bootstrap_counts,
+    metric_cube,
     relative_skill,
 )
 from fintech_larper.evaluation.metrics import (
@@ -159,6 +161,9 @@ class Report:
     origins_from: str | None = None
     # Pull toward the recent mean (spec §5.4), see pull.pull_table.
     pull: pd.DataFrame | None = None
+    # Relative CRPS split by whether the window holds an earnings session
+    # (V3 spec §4), see relative_by_earnings_window.
+    earnings: pd.DataFrame | None = None
 
 
 COST_COLUMNS = [
@@ -215,8 +220,10 @@ def build_report(
     reps: int = REPLICATES,
     block: int = BLOCK,
     seed: int = 0,
+    earnings: pd.DataFrame | None = None,
 ) -> Report:
-    """Score forecasts joined with actuals (see `attach_actuals`)."""
+    """Score forecasts joined with actuals (see `attach_actuals`). With the
+    `earnings` events, CRPS is also split by earnings window."""
     models = list(models or sorted(df["model"].unique()))
     if baseline not in models:
         raise ValueError(f"baseline {baseline!r} must be one of the models")
@@ -235,7 +242,101 @@ def build_report(
         },
         names=["metric"],
     )
-    return Report(input_version, baseline, models, summarize(scored), skill, by_year)
+    report = Report(input_version, baseline, models, summarize(scored), skill, by_year)
+    if earnings is not None:
+        report.earnings = relative_by_earnings_window(
+            scored, earnings, baseline, block, reps, seed
+        )
+    return report
+
+
+# --- Earnings windows (V3 spec §4) -------------------------------------------
+
+WINDOWS = {True: "with release", False: "without release"}
+
+
+def earnings_in_window(fc: pd.DataFrame, earnings: pd.DataFrame) -> np.ndarray:
+    """True where an actual earnings session of the stock falls in the
+    forecast window t+1 … t+h, i.e. origin < session <= target. The actual
+    sessions only split the scores; no model sees them."""
+    flags = np.zeros(len(fc), dtype=bool)
+    origin = fc["origin_date"].to_numpy(dtype="datetime64[ns]")
+    target = fc["target_date"].to_numpy(dtype="datetime64[ns]")
+    for ticker, rows in fc.groupby("ticker").indices.items():
+        events = np.sort(
+            earnings.loc[earnings["ticker"] == ticker, "session_date"].to_numpy(
+                dtype="datetime64[ns]"
+            )
+        )
+        flags[rows] = np.searchsorted(events, target[rows], side="right") > (
+            np.searchsorted(events, origin[rows], side="right")
+        )
+    return flags
+
+
+def relative_by_earnings_window(
+    scored: pd.DataFrame,
+    earnings: pd.DataFrame,
+    baseline: str,
+    block: int = BLOCK,
+    reps: int = REPLICATES,
+    seed: int = 0,
+    level: float = 0.95,
+) -> pd.DataFrame:
+    """Relative CRPS against `baseline` on the forecasts whose window holds
+    an earnings session and on the others, at h1, h5, h20 and pooled over
+    h1–20.
+
+    Per stock, the ratio is the model's mean CRPS over the forecasts of the
+    group divided by the baseline's over the same forecasts; stocks are
+    combined by geometric mean, as in `relative_skill`. The interval resamples
+    origins in the same moving blocks. `share` is the fraction of forecasts
+    in the group.
+    """
+    cube, models, tickers, horizons, origins = metric_cube(scored, "crps")
+    cube, horizons = cube[:, :, 1:], horizons[1:]  # drop the h1–20 mean
+    base_rows = scored[scored["model"] == baseline]
+    flags = pd.Series(
+        earnings_in_window(base_rows, earnings),
+        index=pd.MultiIndex.from_frame(base_rows[["ticker", "horizon", "origin_date"]]),
+    )
+    grid = pd.MultiIndex.from_product([tickers, horizons, origins])
+    inside = flags.reindex(grid).to_numpy(dtype=bool)
+    inside = inside.reshape(len(tickers), len(horizons), len(origins))
+    counts = block_bootstrap_counts(len(origins), block, reps, seed)
+    base = models.index(baseline)
+    alpha = (1 - level) / 2
+
+    def geo(sums: np.ndarray) -> np.ndarray:
+        with np.errstate(divide="ignore", invalid="ignore"):
+            return np.exp(np.log(sums / sums[base]).mean(axis=1))
+
+    rows = []
+    for window, label in WINDOWS.items():
+        for h in REPORT_HORIZONS:
+            sel = (
+                list(range(len(horizons))) if h == ALL_HORIZONS else [horizons.index(h)]
+            )
+            mask = inside[:, sel] if window else ~inside[:, sel]
+            per_origin = (cube[:, :, sel] * mask).sum(axis=2)  # (M, S, O)
+            estimate = geo(per_origin.sum(axis=-1))
+            boot = geo(per_origin @ counts.T)  # (M, B)
+            lo, hi = np.nanquantile(boot, [alpha, 1 - alpha], axis=-1)
+            for m, model in enumerate(models):
+                if m == base:
+                    continue
+                rows.append(
+                    {
+                        "model": model,
+                        "window": label,
+                        "horizon": h,
+                        "estimate": estimate[m],
+                        "lo": lo[m],
+                        "hi": hi[m],
+                        "share": float(mask.mean()),
+                    }
+                )
+    return pd.DataFrame(rows)
 
 
 # --- Formatting --------------------------------------------------------------
@@ -329,6 +430,34 @@ def pull_tables(report: Report) -> tuple[pd.DataFrame, pd.DataFrame]:
     return table("cell"), table("spearman")
 
 
+def earnings_tables(report: Report) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """Relative CRPS with intervals, rows (model, window); and the share of
+    forecasts with a release in the window. Columns h1 / h5 / h20 / h1-20."""
+    e = report.earnings
+    cells = e.assign(
+        cell=[
+            f"{r.estimate:.3f} [{r.lo:.3f}, {r.hi:.3f}]{' *' if r.hi < 1 else '  '}"
+            for r in e.itertuples()
+        ]
+    )
+    table = cells.pivot(index=["model", "window"], columns="horizon", values="cell")
+    order = [
+        (m, w) for m in report.models for w in WINDOWS.values() if (m, w) in table.index
+    ]
+    table = table.loc[order, list(REPORT_HORIZONS)]
+    table.columns = [horizon_label(h) for h in table.columns]
+    shares = (
+        e[e["window"] == WINDOWS[True]]
+        .drop_duplicates("horizon")
+        .set_index("horizon")["share"]
+        .loc[list(REPORT_HORIZONS)]
+        .to_frame()
+        .T
+    )
+    shares.columns = [horizon_label(h) for h in shares.columns]
+    return table, shares
+
+
 def format_report(report: Report) -> str:
     fmt = {"float_format": "{:.3f}".format}
     acc = across_stocks(report)
@@ -358,6 +487,15 @@ def format_report(report: Report) -> str:
         "== Relative MAE / CRPS by target year (all horizons) ==",
         year.to_string(**fmt),
     ]
+    if report.earnings is not None:
+        windows, shares = earnings_tables(report)
+        sections += [
+            "== Relative CRPS by earnings window (V3 spec §4): forecasts whose "
+            "window t+1 … t+h holds an actual earnings session, and the others ==",
+            windows.to_string(),
+            "== Share of forecasts whose window holds an earnings session ==",
+            shares.to_string(**fmt),
+        ]
     if report.pull is not None:
         slopes, rho = pull_tables(report)
         sections += [
@@ -392,6 +530,8 @@ def save_report(report: Report, out_dir: Path) -> list[Path]:
     }
     if report.pull is not None:
         paths["pull.csv"] = lambda p: report.pull.to_csv(p, index=False)
+    if report.earnings is not None:
+        paths["earnings_windows.csv"] = lambda p: report.earnings.to_csv(p, index=False)
     if report.cost is not None:
         paths["cost.csv"] = lambda p: report.cost.to_csv(p)
     written = []

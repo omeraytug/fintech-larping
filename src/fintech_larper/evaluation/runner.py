@@ -392,6 +392,7 @@ def run_backtest(
     eval_end: date = EVAL_END,
     tracker: "Tracker | None" = None,
     samples_dir: Path = SAMPLES_DIR,
+    input_snapshots: Mapping[str, str] | None = None,
 ) -> BacktestResult:
     """Backtest one model on every ticker and store its forecasts.
 
@@ -400,6 +401,10 @@ def run_backtest(
     A sample-based model's paths go to Parquet files under `samples_dir`
     (and to MLflow as artifacts). A `pooled` model is fit on every ticker of
     the run at each refit date, whichever ticker it is forecasting.
+
+    `bars` must hold every column of `input_version` (V3: see
+    `data.inputs.load_inputs`). `input_snapshots` ({dataset: sha256}) records
+    the other snapshots behind those columns in the run's config.
     """
     if input_version not in INPUT_COLUMNS:
         raise ValueError(f"Unknown input version {input_version!r}")
@@ -409,7 +414,8 @@ def run_backtest(
         "model": probe.name,
         "model_version": probe.version,
         "input_version": input_version,
-        "config": run_config(probe),
+        "config": run_config(probe)
+        | ({"input_snapshots": dict(input_snapshots)} if input_snapshots else {}),
         "tickers": list(tickers),
         "snapshot_sha256": snapshot_sha256,
         "git_sha": current_git_sha(),

@@ -6,13 +6,19 @@ from sqlalchemy import Engine, func, select
 
 from fintech_larper.config import QUANTILES
 from fintech_larper.data.ingest import normalize_history
+from fintech_larper.data.inputs import add_v3_columns
 from fintech_larper.data.schema import backtest_runs, forecasts
 from fintech_larper.evaluation.report import load_forecasts
 from fintech_larper.evaluation.runner import latest_backtest, run_backtest
 from fintech_larper.models.baselines import ArimaForecaster, NaiveForecaster
 from fintech_larper.models.kronos import KronosForecaster
 from fintech_larper.models.timesfm import DECILES, TimesFM3Forecaster
-from tests.factories import RecordingTracker, raw_yfinance_history
+from tests.factories import (
+    RecordingTracker,
+    earnings_sessions,
+    market_frame,
+    raw_yfinance_history,
+)
 from tests.test_kronos import FakeBackend as FakeKronosBackend
 from tests.test_timesfm import FakeBackend
 
@@ -150,6 +156,52 @@ def test_failed_backtest_is_tracked_as_failed(engine: Engine, bars) -> None:
         )
     (run,) = tracker.runs.values()
     assert run["status"] == "FAILED"
+
+
+def test_v3_backtest_records_its_input_snapshots(engine: Engine, bars) -> None:
+    sessions = pd.DatetimeIndex(sorted(bars["session_date"].unique()))
+    earnings = pd.concat(
+        pd.DataFrame(
+            {
+                "ticker": t,
+                "session_date": earnings_sessions(
+                    date(2024, 1, 2), date(2024, 7, 1), i
+                ),
+            }
+        )
+        for i, t in enumerate(TICKERS)
+    )
+    v3 = add_v3_columns(bars, market_frame(sessions), earnings)
+    snapshots = {"market": "market-sha", "earnings": "earnings-sha"}
+    v1 = backtest(engine, bars)
+    result = run_backtest(
+        engine,
+        NaiveForecaster,
+        v3,
+        "test-sha",
+        "V3",
+        TICKERS,
+        TRAIN_END,
+        EVAL_END,
+        input_snapshots=snapshots,
+    )
+    assert result.forecasts_written == v1.forecasts_written
+    with engine.connect() as conn:
+        run = conn.execute(
+            select(backtest_runs).where(backtest_runs.c.id == result.run_id)
+        ).one()
+    assert run.input_version == "V3"
+    assert run.snapshot_sha256 == "test-sha"
+    assert run.config["input_snapshots"] == snapshots
+    # Naive reads the close only: its V3 forecasts equal its V1 forecasts.
+    stored = {
+        v: load_forecasts(engine, {"naive": "1"}, v, TICKERS)
+        .sort_values(["ticker", "origin_date", "horizon"])
+        .drop(columns="model")
+        .reset_index(drop=True)
+        for v in ("V1", "V3")
+    }
+    pd.testing.assert_frame_equal(stored["V1"], stored["V3"])
 
 
 def test_latest_backtest(engine: Engine, bars) -> None:
