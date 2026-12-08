@@ -7,6 +7,7 @@ from datetime import date
 from pathlib import Path
 
 from fintech_larper.config import (
+    EARNINGS_START,
     EVAL_END,
     HISTORY_START,
     INPUT_COLUMNS,
@@ -51,18 +52,29 @@ def cmd_ingest(args: argparse.Namespace) -> int:
         return 1
     for report in result.reports:
         print(report.summary())
-    print(f"Run {result.run_id}: upserted {result.rows_upserted} rows.")
+    rows = ", ".join(f"{n} {table}" for table, n in result.rows.items())
+    print(f"Run {result.run_id}: upserted {result.rows_upserted} rows ({rows}).")
     return 0
 
 
 def cmd_snapshot(args: argparse.Namespace) -> int:
     from fintech_larper.data.db import get_engine
-    from fintech_larper.data.snapshot import export_snapshot
+    from fintech_larper.data.snapshot import SnapshotMismatchError, export_snapshot
 
-    info = export_snapshot(get_engine(), args.out_dir, args.start, args.end)
-    print(f"Wrote {info.rows} rows to {info.path}")
-    print(f"sha256: {info.sha256}")
-    return 0
+    engine = get_engine()
+    refused = 0
+    for dataset in args.datasets:
+        start = args.earnings_start if dataset == "earnings" else args.start
+        try:
+            info = export_snapshot(engine, args.out_dir, start, args.end, dataset)
+        except SnapshotMismatchError as exc:
+            print(exc, file=sys.stderr)
+            refused += 1
+            continue
+        action = "Wrote" if info.written else "Unchanged:"
+        print(f"{action} {info.rows} rows in {info.path}")
+        print(f"sha256: {info.sha256}")
+    return 1 if refused else 0
 
 
 def cmd_backtest(args: argparse.Namespace) -> int:
@@ -476,7 +488,9 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("db-init", help="create tables and seed tickers")
     p.set_defaults(func=cmd_db_init)
 
-    p = sub.add_parser("ingest", help="fetch, validate, and store daily bars")
+    p = sub.add_parser(
+        "ingest", help="fetch, validate, and store bars, market series, earnings"
+    )
     p.add_argument("--tickers", nargs="+", default=list(SYMBOLS))
     p.add_argument("--start", type=_date, default=HISTORY_START)
     p.add_argument(
@@ -490,7 +504,19 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("snapshot", help="export a frozen Parquet snapshot")
     p.add_argument("--out-dir", type=Path, default=Path("data/snapshots"))
     p.add_argument("--start", type=_date, default=HISTORY_START)
+    p.add_argument(
+        "--earnings-start",
+        type=_date,
+        default=EARNINGS_START,
+        help="start of the earnings snapshot",
+    )
     p.add_argument("--end", type=_date, default=EVAL_END, help="inclusive")
+    p.add_argument(
+        "--datasets",
+        nargs="+",
+        choices=["bars", "market", "earnings"],
+        default=["bars", "market", "earnings"],
+    )
     p.set_defaults(func=cmd_snapshot)
 
     p = sub.add_parser("backtest", help="walk-forward backtest; store forecasts")

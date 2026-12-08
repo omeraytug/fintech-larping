@@ -1,7 +1,7 @@
-"""Data-quality checks for normalized daily bars.
+"""Data-quality checks for normalized daily bars, market series and earnings.
 
-Each check is a pure function taking a normalized bars DataFrame (see
-`ingest.normalize_history`) and returning a `ValidationIssue` or None.
+Each check is a pure function taking a normalized frame (see `ingest`) and
+returning a `ValidationIssue` or None.
 """
 
 from collections.abc import Callable
@@ -14,7 +14,13 @@ from fintech_larper.calendar import xnys_sessions
 
 PRICE_COLUMNS = ["open", "high", "low", "close", "adj_close"]
 REQUIRED_COLUMNS = [*PRICE_COLUMNS, "volume", "dividends", "stock_splits"]
+MARKET_PRICE_COLUMNS = ["open", "high", "low", "close"]
 MAX_LISTED_DATES = 10
+# A fiscal quarter is about 63 sessions; 2014-2026 gaps between the stocks'
+# earnings were 51-79 (JJSF's annual results in November are followed by Q1
+# about 52 sessions later). Outside 2/3 to 4/3 of a quarter, an event is
+# missing or extra.
+EARNINGS_GAP_SESSIONS = (42, 84)
 
 
 @dataclass(frozen=True)
@@ -62,8 +68,10 @@ def _issue_from_mask(
     )
 
 
-def check_missing_values(df: pd.DataFrame) -> ValidationIssue | None:
-    mask = df[REQUIRED_COLUMNS].isna().any(axis=1)
+def check_missing_values(
+    df: pd.DataFrame, columns: list[str] = REQUIRED_COLUMNS
+) -> ValidationIssue | None:
+    mask = df[columns].isna().any(axis=1)
     return _issue_from_mask(df, mask, "missing_values", "have missing values")
 
 
@@ -72,8 +80,10 @@ def check_duplicate_dates(df: pd.DataFrame) -> ValidationIssue | None:
     return _issue_from_mask(df, mask, "duplicate_dates", "share a session date")
 
 
-def check_non_positive_prices(df: pd.DataFrame) -> ValidationIssue | None:
-    mask = (df[PRICE_COLUMNS] <= 0).any(axis=1)
+def check_non_positive_prices(
+    df: pd.DataFrame, columns: list[str] = PRICE_COLUMNS
+) -> ValidationIssue | None:
+    mask = (df[columns] <= 0).any(axis=1)
     return _issue_from_mask(df, mask, "non_positive_prices", "have a price <= 0")
 
 
@@ -155,4 +165,81 @@ def validate_bars(
             report.issues.append(issue)
     if issue := check_missing_sessions(df, expected_start, expected_end):
         report.issues.append(issue)
+    return report
+
+
+def validate_market(
+    df: pd.DataFrame,
+    symbol: str,
+    expected_start: date | None = None,
+    expected_end: date | None = None,
+) -> ValidationReport:
+    """The bar checks that apply to an index series (prices, no volume)."""
+    report = ValidationReport(ticker=symbol, rows=len(df))
+    if df.empty:
+        report.issues.append(ValidationIssue("empty", "no rows returned"))
+        return report
+
+    checks = (
+        check_missing_values(df, MARKET_PRICE_COLUMNS),
+        check_duplicate_dates(df),
+        check_non_positive_prices(df, MARKET_PRICE_COLUMNS),
+        check_high_low_consistency(df),
+        check_non_session_dates(df),
+        check_missing_sessions(df, expected_start, expected_end),
+    )
+    report.issues.extend(issue for issue in checks if issue)
+    return report
+
+
+def check_earnings_gaps(df: pd.DataFrame) -> ValidationIssue | None:
+    """Consecutive events must be about a quarter apart (see the bounds)."""
+    dates = pd.DatetimeIndex(df["session_date"]).sort_values()
+    position = xnys_sessions(dates[0], dates[-1]).get_indexer(dates)
+    gaps = pd.Series(position).diff().iloc[1:]
+    low, high = EARNINGS_GAP_SESSIONS
+    bad = gaps[(gaps < low) | (gaps > high)]
+    if bad.empty:
+        return None
+    return ValidationIssue(
+        "earnings_gaps",
+        f"{len(bad)} gap(s) between events outside {low}-{high} sessions",
+        _dates(dates[bad.index]),
+    )
+
+
+def check_earnings_coverage(
+    df: pd.DataFrame, expected_start: date, expected_end: date
+) -> ValidationIssue | None:
+    """Events must start and end within a quarter of the requested range."""
+    dates = pd.DatetimeIndex(df["session_date"])
+    high = EARNINGS_GAP_SESSIONS[1]
+    lead = len(xnys_sessions(expected_start, dates.min())) - 1
+    trail = len(xnys_sessions(dates.max(), expected_end)) - 1
+    if lead <= high and trail <= high:
+        return None
+    return ValidationIssue(
+        "earnings_coverage",
+        f"{lead} session(s) before the first event and {trail} after the last "
+        f"(at most {high} each)",
+        _dates([dates.min(), dates.max()]),
+    )
+
+
+def validate_earnings(
+    df: pd.DataFrame, ticker: str, expected_start: date, expected_end: date
+) -> ValidationReport:
+    report = ValidationReport(ticker=f"{ticker} earnings", rows=len(df))
+    if df.empty:
+        report.issues.append(ValidationIssue("empty", "no events returned"))
+        return report
+
+    checks = (
+        check_missing_values(df, ["session_date", "release_time"]),
+        check_duplicate_dates(df),
+        check_non_session_dates(df),
+        check_earnings_gaps(df),
+        check_earnings_coverage(df, expected_start, expected_end),
+    )
+    report.issues.extend(issue for issue in checks if issue)
     return report

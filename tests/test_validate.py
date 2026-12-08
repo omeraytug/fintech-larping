@@ -3,8 +3,13 @@ from datetime import date
 import pandas as pd
 import pytest
 
-from fintech_larper.data.validate import validate_bars
-from tests.factories import bars
+from fintech_larper.data.ingest import normalize_earnings, normalize_market
+from fintech_larper.data.validate import (
+    validate_bars,
+    validate_earnings,
+    validate_market,
+)
+from tests.factories import bars, raw_earnings_dates, raw_yfinance_history
 
 
 def checks(df: pd.DataFrame, **kwargs) -> set[str]:
@@ -84,3 +89,64 @@ def test_summary_mentions_failing_check() -> None:
     summary = validate_bars(df, "TEST").summary()
     assert "negative_volume" in summary
     assert "2024-01-03" in summary
+
+
+def market(start: date = date(2024, 1, 2), end: date = date(2024, 2, 1)):
+    return normalize_market(raw_yfinance_history(start, end), "^GSPC")
+
+
+def test_valid_market_passes() -> None:
+    assert validate_market(market(), "^GSPC").ok
+
+
+def test_market_checks_prices_and_sessions() -> None:
+    df = market()
+    df.loc[2, "close"] = df.loc[2, "high"] * 2
+    df = df.drop(index=5)
+    report = validate_market(df, "^GSPC")
+    assert {i.check for i in report.issues} == {
+        "high_low_consistency",
+        "missing_sessions",
+    }
+
+
+START, END, LAST = date(2022, 1, 3), date(2024, 12, 31), date(2024, 12, 30)
+
+
+def earnings(**kwargs):
+    raw = raw_earnings_dates(START, END, **kwargs)
+    return normalize_earnings(raw, "NVDA", START, END)
+
+
+def earnings_checks(df: pd.DataFrame, start=START, end=LAST) -> set[str]:
+    return {i.check for i in validate_earnings(df, "NVDA", start, end).issues}
+
+
+def test_valid_earnings_pass() -> None:
+    report = validate_earnings(earnings(), "NVDA", START, LAST)
+    assert report.ok, report.summary()
+    assert report.ticker == "NVDA earnings"
+
+
+def test_missing_earnings_event_is_a_gap() -> None:
+    assert earnings_checks(earnings().drop(index=4)) == {"earnings_gaps"}
+
+
+def test_extra_earnings_event_is_a_gap() -> None:
+    df = earnings()
+    extra = df.iloc[[4]].assign(session_date=df["session_date"][4] + pd.Timedelta("7D"))
+    assert earnings_checks(pd.concat([df, extra])) == {"earnings_gaps"}
+
+
+def test_duplicate_earnings_event() -> None:
+    df = earnings()
+    assert "duplicate_dates" in earnings_checks(pd.concat([df, df.iloc[[3]]]))
+
+
+def test_truncated_earnings_history() -> None:
+    assert earnings_checks(earnings(), start=date(2021, 1, 4)) == {"earnings_coverage"}
+    assert earnings_checks(earnings().iloc[:-2]) == {"earnings_coverage"}
+
+
+def test_empty_earnings() -> None:
+    assert earnings_checks(earnings().iloc[:0]) == {"empty"}

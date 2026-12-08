@@ -37,6 +37,27 @@ def raw_yfinance_history(
     )
 
 
+def raw_earnings_dates(
+    start: date, end: date, every: int = 63, hour: int = 16
+) -> pd.DataFrame:
+    """A frame shaped like `yf.Ticker(...).get_earnings_dates()`: one release
+    every `every` sessions in [start, end) at `hour` New York time, newest
+    first, with the EPS columns Yahoo adds."""
+    sessions = xnys_sessions(start, end - timedelta(days=1))[::every]
+    index = pd.DatetimeIndex(
+        sessions + pd.Timedelta(hours=hour), name="Earnings Date"
+    ).tz_localize("America/New_York")
+    n = len(index)
+    return pd.DataFrame(
+        {
+            "EPS Estimate": np.full(n, 1.0),
+            "Reported EPS": np.full(n, 1.1),
+            "Surprise(%)": np.full(n, 10.0),
+        },
+        index=index,
+    ).iloc[::-1]
+
+
 def bars(start: date = date(2024, 1, 2), end: date = date(2024, 2, 1)) -> pd.DataFrame:
     """A valid normalized bars frame (the `daily_bars` layout)."""
     from fintech_larper.data.ingest import normalize_history

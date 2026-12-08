@@ -1,3 +1,4 @@
+import pandas as pd
 import pytest
 
 from fintech_larper.data.load import load_bars
@@ -34,3 +35,25 @@ def test_load_snapshot_verifies_hash(tmp_path) -> None:
     assert len(loaded) == len(df)
     with pytest.raises(SnapshotMismatchError):
         load_snapshot(path, "0" * 64)
+
+
+def test_content_hash_keeps_time_of_day() -> None:
+    times = pd.to_datetime(["2024-01-02 21:00", "2024-04-02 11:00"], utc=True)
+    df = pd.DataFrame(
+        {
+            "ticker": "NVDA",
+            "session_date": pd.to_datetime(["2024-01-03", "2024-04-02"]),
+            "release_time": times,
+        }
+    )
+    moved = df.assign(release_time=times + pd.Timedelta(hours=1))
+    assert content_hash(df) != content_hash(moved)
+    # The same instants in another timezone are the same data.
+    local = df.assign(release_time=times.tz_convert("America/New_York"))
+    assert content_hash(df) == content_hash(local)
+
+
+def test_content_hash_orders_market_rows_by_symbol() -> None:
+    df = bars().rename(columns={"ticker": "symbol"})
+    shuffled = df.sample(frac=1, random_state=2)
+    assert content_hash(df) == content_hash(shuffled)

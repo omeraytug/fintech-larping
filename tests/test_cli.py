@@ -65,3 +65,30 @@ def test_track_validation_logs_the_record_and_the_given_metrics(tmp_path) -> Non
         ("artifacts", [path]),
         ("end",),
     ]
+
+
+def test_snapshot_exports_every_dataset_and_reports_refusals(
+    monkeypatch, tmp_path, capsys
+) -> None:
+    from datetime import date
+
+    from fintech_larper.data import db, snapshot
+
+    calls = []
+
+    def fake_export(engine, out_dir, start, end, dataset):
+        calls.append((dataset, start, end))
+        if dataset == "bars":
+            raise snapshot.SnapshotMismatchError("bars: never overwritten")
+        return snapshot.SnapshotInfo(tmp_path / dataset, "abc", 1, written=True)
+
+    monkeypatch.setattr(db, "get_engine", lambda: None)
+    monkeypatch.setattr(snapshot, "export_snapshot", fake_export)
+
+    assert cli.main(["snapshot", "--out-dir", str(tmp_path)]) == 1
+    assert calls == [
+        ("bars", date(2016, 1, 1), date(2026, 10, 2)),
+        ("market", date(2016, 1, 1), date(2026, 10, 2)),
+        ("earnings", date(2014, 1, 1), date(2026, 10, 2)),
+    ]
+    assert "never overwritten" in capsys.readouterr().err

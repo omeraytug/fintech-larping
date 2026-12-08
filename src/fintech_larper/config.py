@@ -33,10 +33,17 @@ TICKERS: tuple[Ticker, ...] = (
 
 SYMBOLS: tuple[str, ...] = tuple(t.symbol for t in TICKERS)
 
+# Market context stored alongside the stocks (V3 data): the S&P 500 index and
+# Cboe's VIX. These are not forecast; they are information for V3 inputs.
+MARKET_SYMBOLS: tuple[str, ...] = ("^GSPC", "^VIX")
+
 # Decision #9: expanding-window walk-forward.
 HISTORY_START = date(2016, 1, 1)  # first U.S. session of 2016 is the start
 TRAIN_END = date(2021, 12, 31)  # initial training period ends here
 EVAL_END = date(2026, 10, 2)  # last session of the evaluation period
+# Earnings events are stored from two years before HISTORY_START, so features
+# at the first origins can see a full year of earlier events.
+EARNINGS_START = date(2014, 1, 1)
 
 MAX_HORIZON = 20  # forecast t+1 ... t+20 trading sessions
 
@@ -54,6 +61,17 @@ INPUT_COLUMNS: dict[str, tuple[str, ...]] = {
 # V1 experiment spec §2: the frozen data every backtest runs on.
 SNAPSHOT_PATH = Path("data/snapshots/bars_20160101_20261002.parquet")
 SNAPSHOT_SHA256 = "80e8a054424d868cfd4c6ae291948f63a9ccc309aac0ca4707f256346e01b4e3"
+
+# V3 data: market series and earnings events, each a frozen file of its own
+# (docs/DATA.md). The bars snapshot above is unchanged by them.
+MARKET_SNAPSHOT_PATH = Path("data/snapshots/market_20160101_20261002.parquet")
+MARKET_SNAPSHOT_SHA256 = (
+    "0c9dae9052aa0eb39ad5fff16ed3be60d1e65a0136710f771dc561ea96acbed5"
+)
+EARNINGS_SNAPSHOT_PATH = Path("data/snapshots/earnings_20140101_20261002.parquet")
+EARNINGS_SNAPSHOT_SHA256 = (
+    "2c7d9823a3ed9959e2b51b24b34ba4c8aa5ed4941120b4b0dc1aeefdb8aedbc3"
+)
 
 
 class Settings(BaseSettings):
