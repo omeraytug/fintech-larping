@@ -21,10 +21,13 @@ from fintech_larper.evaluation.runner import generate_forecasts, run_config
 from fintech_larper.evaluation.walk_forward import forecast_origins, refit_dates
 from fintech_larper.models import MODELS, xgb
 from fintech_larper.models.xgb import (
+    EARNINGS_FEATURES,
+    FEATURE_GROUPS,
     FEATURES,
     INNER_TRAIN_END,
     INNER_VALID_START,
     LOOKBACK,
+    MARKET_FEATURES,
     RECORD,
     SEED_REPEATS,
     VOLUME_FEATURES,
@@ -497,3 +500,154 @@ def test_inner_score_with_volume_uses_the_same_rows(long_pool) -> None:
     v1, v2 = inner_score(long_pool, TINY), inner_score(long_v2, TINY)
     assert v2["features"] == list(FEATURES + VOLUME_FEATURES)
     assert (v2["train_rows"], v2["valid_rows"]) == (v1["train_rows"], v1["valid_rows"])
+
+
+# --- V3: market and earnings features (V3 spec §3) --------------------------------
+
+V3_FEATURES = FEATURES + VOLUME_FEATURES + MARKET_FEATURES + EARNINGS_FEATURES
+
+
+@pytest.fixture
+def pool_v3() -> dict[str, pd.DataFrame]:
+    return {
+        t: stock_frame(date(2023, 1, 3), date(2024, 9, 1), seed=i, input_version="V3")
+        for i, t in enumerate(SYMBOLS)
+    }
+
+
+def test_v3_adds_ten_features_and_changes_nothing_else(pool_v2, pool_v3) -> None:
+    v2, v3 = pool_v2["NVDA"], pool_v3["NVDA"]
+    assert feature_names(v3.columns) == V3_FEATURES
+    assert len(V3_FEATURES) == 32
+    assert sum(len(g) for g in FEATURE_GROUPS.values()) == 32
+    table = feature_frame(v3)
+    names = list(FEATURES + VOLUME_FEATURES)
+    pd.testing.assert_frame_equal(table[names], feature_frame(v2))
+    # Every V2 training row is a V3 training row and vice versa.
+    for h in (1, 20):
+        assert examples(v3, h).index.equals(examples(v2, h).index)
+
+
+def test_market_feature_definitions(pool_v3) -> None:
+    frame = pool_v3["FDS"]
+    t = 150
+    row = feature_frame(frame).iloc[t]
+    c = frame["close"].to_numpy()
+    m = frame["market_close"].to_numpy()
+    x = frame["vix_close"].to_numpy()
+    r, rm = 100 * np.diff(np.log(c)), 100 * np.diff(np.log(m))
+    s, sm = np.std(r[t - 60 : t], ddof=1), np.std(rm[t - 60 : t], ddof=1)
+    for k in (1, 5, 20):
+        assert row[f"mkt_ret{k}"] == pytest.approx(
+            100 * np.log(m[t] / m[t - k]) / (sm * k**0.5)
+        )
+    assert row["mkt_vol20"] == pytest.approx(np.std(rm[t - 20 : t], ddof=1) / sm)
+    assert row["corr60"] == pytest.approx(
+        np.corrcoef(r[t - 60 : t], rm[t - 60 : t])[0, 1]
+    )
+    assert row["vix_stock"] == pytest.approx(np.log(x[t] / (s * 252**0.5)))
+    assert row["vix_market"] == pytest.approx(np.log(x[t] / (sm * 252**0.5)))
+    assert row["vix_change5"] == pytest.approx(np.log(x[t] / x[t - 5]))
+    assert row["earn_since"] == frame["earn_since"].iloc[t]
+    assert row["earn_next"] == frame["earn_next"].iloc[t]
+
+
+def test_v3_features_of_a_tail_equal_the_full_history(pool_v3) -> None:
+    frame = pool_v3["JJSF"]
+    table = feature_frame(frame)
+    for end in range(LOOKBACK, len(frame), 17):
+        tail = feature_frame(frame.iloc[end - LOOKBACK : end]).iloc[-1]
+        assert np.array_equal(tail.to_numpy(), table.iloc[end - 1].to_numpy())
+
+
+def test_v3_features_are_scale_free(pool_v3) -> None:
+    frame = pool_v3["NVDA"]
+    scaled = frame.assign(
+        **{c: frame[c] * 37.5 for c in ("open", "high", "low", "close")},
+        market_close=frame["market_close"] * 3.0,
+    )
+    names = list(MARKET_FEATURES)
+    np.testing.assert_allclose(
+        feature_frame(scaled)[names], feature_frame(frame)[names], atol=1e-9
+    )
+
+
+@pytest.mark.parametrize("column", ["market_close", "vix_close"])
+def test_market_closes_must_be_positive(pool_v3, column) -> None:
+    frame = pool_v3["NVDA"].copy()
+    frame.iloc[10, frame.columns.get_loc(column)] = 0
+    with pytest.raises(ValueError, match=f"{column} must be positive"):
+        feature_frame(frame)
+
+
+def test_earnings_timing_must_be_non_negative(pool_v3) -> None:
+    frame = pool_v3["NVDA"].copy()
+    frame.iloc[10, frame.columns.get_loc("earn_next")] = np.nan
+    with pytest.raises(ValueError, match="earn_next must be finite"):
+        feature_frame(frame)
+
+
+def test_v3_boosters_are_cached_apart_and_report_group_gain(
+    tmp_path, pool_v2, pool_v3
+) -> None:
+    cut = pd.Timestamp(TEST_TRAIN_END)
+    up2 = {t: f.loc[:cut] for t, f in pool_v2.items()}
+    up3 = {t: f.loc[:cut] for t, f in pool_v3.items()}
+    m2, m3 = model(tmp_path), model(tmp_path)
+    assert not m3.load_cached(up3)
+    m2.fit_pooled(up2)
+    m3.fit_pooled(up3)
+    assert len(list(tmp_path.rglob(RECORD))) == 2
+    assert m3._boosters[0].feature_names == list(V3_FEATURES)
+    record = json.loads((m3.cache_entry(up3)[0] / RECORD).read_text())
+    assert record["features"] == list(V3_FEATURES)
+
+    gain = m3.group_gain()
+    assert list(gain) == list(FEATURE_GROUPS)
+    total = sum(
+        sum(b.get_score(importance_type="total_gain").values()) for b in m3._boosters
+    )
+    assert sum(gain.values()) == pytest.approx(total)
+    assert gain["market"] + gain["earnings"] > 0  # the tiny trees use them
+
+    # A fresh model finds the same fit by its key and loads it.
+    fresh = model(tmp_path)
+    assert fresh.load_cached(up3)
+    assert fresh.group_gain() == gain
+
+
+def test_future_market_and_earnings_reach_no_earlier_forecast(
+    tmp_path, pool_v3
+) -> None:
+    origins = origins_of(pool_v3["NVDA"])
+    cut = origins[len(origins) // 2]
+    rng = np.random.default_rng(3)
+    poisoned = {}
+    for t, f in pool_v3.items():
+        f = f.copy()
+        after = f.index > cut
+        for column in ("market_close", "vix_close"):
+            f.loc[after, column] *= rng.uniform(0.5, 2.0, size=after.sum())
+        for column in EARNINGS_FEATURES:
+            f.loc[after, column] = rng.integers(0, 70, size=after.sum())
+        poisoned[t] = f
+    clean = forecasts(model(tmp_path / "clean"), pool_v3)
+    dirty = forecasts(model(tmp_path / "dirty"), poisoned)
+    before = clean["origin_date"] <= cut
+    q_clean, q_dirty = np.stack(clean["quantiles"]), np.stack(dirty["quantiles"])
+    assert np.array_equal(q_clean[before], q_dirty[before])
+    assert not np.array_equal(q_clean[~before], q_dirty[~before])
+
+
+def test_inner_score_with_v3_uses_the_same_rows(long_pool) -> None:
+    def frames(version: str) -> dict[str, pd.DataFrame]:
+        return {
+            t: stock_frame(
+                date(2019, 6, 3), date(2022, 3, 1), seed=i, input_version=version
+            )
+            for i, t in enumerate(SYMBOLS)
+        }
+
+    v2, v3 = inner_score(frames("V2"), TINY), inner_score(frames("V3"), TINY)
+    assert v3["features"] == list(V3_FEATURES)
+    assert (v3["train_rows"], v3["valid_rows"]) == (v2["train_rows"], v2["valid_rows"])

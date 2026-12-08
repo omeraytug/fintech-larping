@@ -83,11 +83,47 @@ VOLUME_WINDOWS = (1, 5, 20)
 VOLUME_BASE = 60
 VOLUME_FEATURES: tuple[str, ...] = tuple(f"volume{k}" for k in VOLUME_WINDOWS)
 
+# V3 (V3 spec §3): added when the input has the market closes. S is the
+# S&P 500 close, X the VIX close; returns are scaled by σ^S_t, the market's
+# own σ_t.
+MARKET_RETURN_LAGS = (1, 5, 20)
+MARKET_VOL_WINDOW = 20
+CORR_WINDOW = 60
+VIX_CHANGE_LAG = 5
+TRADING_DAYS = 252  # annualizes a daily σ for the comparison with VIX
+MARKET_FEATURES: tuple[str, ...] = (
+    *(f"mkt_ret{k}" for k in MARKET_RETURN_LAGS),
+    f"mkt_vol{MARKET_VOL_WINDOW}",
+    f"corr{CORR_WINDOW}",
+    "vix_stock",
+    "vix_market",
+    f"vix_change{VIX_CHANGE_LAG}",
+)
+# V3: the earnings timing, precomputed in the input (data.inputs) because
+# its estimate looks a year back, beyond LOOKBACK.
+EARNINGS_FEATURES: tuple[str, ...] = ("earn_since", "earn_next")
+
+# Feature groups, in feature order (the V3 gain diagnostic, spec §4).
+FEATURE_GROUPS: dict[str, tuple[str, ...]] = {
+    "ohlc": FEATURES,
+    "volume": VOLUME_FEATURES,
+    "market": MARKET_FEATURES,
+    "earnings": EARNINGS_FEATURES,
+}
+
 
 def feature_names(columns: Sequence[str]) -> tuple[str, ...]:
     """The features of an input: V1's, plus the volume features if the input
-    has volume."""
-    return FEATURES + VOLUME_FEATURES if "volume" in columns else FEATURES
+    has volume, the market features if it has the market closes, and the
+    earnings features if it has the earnings timing."""
+    names = FEATURES
+    if "volume" in columns:
+        names += VOLUME_FEATURES
+    if "market_close" in columns:
+        names += MARKET_FEATURES
+    if "earn_since" in columns:
+        names += EARNINGS_FEATURES
+    return names
 
 
 # --- Training and the inner validation (spec §3) -----------------------------
@@ -170,6 +206,27 @@ def _per_window(x: np.ndarray, k: int, fn: Callable) -> np.ndarray:
 _std = functools.partial(np.std, ddof=1)
 
 
+def _per_window_corr(a: np.ndarray, b: np.ndarray, k: int) -> np.ndarray:
+    """The correlation of a and b over each window of the last k values;
+    NaN before the first full window."""
+    out = np.full(len(a), np.nan)
+    if len(a) >= k:
+        wa, wb = sliding_window_view(a, k), sliding_window_view(b, k)
+        da = wa - wa.mean(axis=-1, keepdims=True)
+        db = wb - wb.mean(axis=-1, keepdims=True)
+        out[k - 1 :] = (da * db).sum(axis=-1) / np.sqrt(
+            (da * da).sum(axis=-1) * (db * db).sum(axis=-1)
+        )
+    return out
+
+
+def _positive(frame: pd.DataFrame, column: str) -> np.ndarray:
+    values = frame[column].to_numpy(dtype=float)
+    if not (np.isfinite(values) & (values > 0)).all():
+        raise ValueError(f"{column} must be positive and finite")
+    return values
+
+
 def _lag(x: np.ndarray, k: int) -> np.ndarray:
     """x[t] − x[t−k], NaN for the first k rows."""
     out = np.full(len(x), np.nan)
@@ -216,12 +273,32 @@ def feature_frame(frame: pd.DataFrame) -> pd.DataFrame:
     out[f"high{EXTREME_WINDOW}"] = (100 * np.log(top) - log_c) / s
     out[f"low{EXTREME_WINDOW}"] = (log_c - 100 * np.log(bottom)) / s
     if "volume" in frame.columns:
-        v = frame["volume"].to_numpy(dtype=float)
-        if not (np.isfinite(v) & (v > 0)).all():
-            raise ValueError("volume must be positive and finite")
+        v = _positive(frame, "volume")
         base = _per_window(v, VOLUME_BASE, np.mean)
         for k in VOLUME_WINDOWS:
             out[f"volume{k}"] = np.log(_per_window(v, k, np.mean) / base)
+    if "market_close" in frame.columns:
+        log_m = 100 * np.log(_positive(frame, "market_close"))
+        m_returns = _lag(log_m, 1)
+        m_s = _per_window(m_returns, SCALE_WINDOW, _std)
+        for k in MARKET_RETURN_LAGS:
+            out[f"mkt_ret{k}"] = _lag(log_m, k) / (m_s * np.sqrt(k))
+        out[f"mkt_vol{MARKET_VOL_WINDOW}"] = (
+            _per_window(m_returns, MARKET_VOL_WINDOW, _std) / m_s
+        )
+        out[f"corr{CORR_WINDOW}"] = _per_window_corr(returns, m_returns, CORR_WINDOW)
+        vix = _positive(frame, "vix_close")
+        # VIX is an annualized volatility in percent; σ_t is a daily one in
+        # percent, so σ_t·√252 puts both on the same footing.
+        out["vix_stock"] = np.log(vix / (s * np.sqrt(TRADING_DAYS)))
+        out["vix_market"] = np.log(vix / (m_s * np.sqrt(TRADING_DAYS)))
+        out[f"vix_change{VIX_CHANGE_LAG}"] = _lag(np.log(vix), VIX_CHANGE_LAG)
+    if "earn_since" in frame.columns:
+        for name in EARNINGS_FEATURES:
+            values = frame[name].to_numpy(dtype=float)
+            if not (np.isfinite(values) & (values >= 0)).all():
+                raise ValueError(f"{name} must be finite and non-negative")
+            out[name] = values
     table = pd.DataFrame(out, index=frame.index)
     assert tuple(table.columns) == feature_names(frame.columns)
     return table
@@ -373,6 +450,10 @@ class XGBoostForecaster(Forecaster):
             "features": list(FEATURES),
             "volume_features": f"{list(VOLUME_FEATURES)}, when the input has "
             f"volume (V2): ln(mean volume over k sessions / over {VOLUME_BASE})",
+            "market_features": f"{list(MARKET_FEATURES)}, when the input has the "
+            "S&P 500 and VIX closes (V3 spec §3)",
+            "earnings_features": f"{list(EARNINGS_FEATURES)}, when the input has "
+            "the earnings timing (V3 spec §2)",
             "lookback": LOOKBACK,
             "training_rows": "every session with complete features and "
             "t+h <= refit date",
@@ -384,25 +465,16 @@ class XGBoostForecaster(Forecaster):
     def fit(self, history: pd.DataFrame) -> None:
         raise TypeError(f"{self.name} is pooled: the runner calls fit_pooled")
 
-    def fit_pooled(self, histories: Mapping[str, pd.DataFrame]) -> None:
-        """Train on every stock's history up to the refit date, or load the
-        boosters of an identical earlier fit."""
-        if tuple(sorted(histories)) != self._tickers:
-            raise ValueError(
-                f"{self.name} is trained on {list(self._tickers)}, "
-                f"got {sorted(histories)}"
-            )
+    def cache_entry(self, histories: Mapping[str, pd.DataFrame]) -> tuple[Path, str]:
+        """The cache directory of a fit on `histories` and its key: a hash of
+        everything the fit depends on."""
         settings = self.settings
         if settings is None:
-            raise RuntimeError(
-                f"{self.name}: no tree settings recorded yet; run "
-                "`fintech-larper xgboost-validate` first (spec §3)"
-            )
+            raise RuntimeError(f"{self.name}: no tree settings recorded yet")
         ends = {f.index[-1] for f in histories.values()}
         if len(ends) != 1:
             raise ValueError(f"histories end on different sessions: {sorted(ends)}")
         refit = pd.Timestamp(ends.pop())
-
         key = spec_hash(
             {
                 "data": data_hash(histories),
@@ -420,16 +492,26 @@ class XGBoostForecaster(Forecaster):
             / f"{self.name}-v{self.version}"
             / f"{refit.date()}-{key[:12]}"
         )
-        record_path = directory / RECORD
-        if record_path.exists():
-            record = json.loads(record_path.read_text())
-            check_cached(
-                directory,
-                key,
-                record["key"],
-                [(name, record["files"].get(name)) for name in BOOSTER_FILES],
+        return directory, key
+
+    def fit_pooled(self, histories: Mapping[str, pd.DataFrame]) -> None:
+        """Train on every stock's history up to the refit date, or load the
+        boosters of an identical earlier fit."""
+        if tuple(sorted(histories)) != self._tickers:
+            raise ValueError(
+                f"{self.name} is trained on {list(self._tickers)}, "
+                f"got {sorted(histories)}"
             )
-            self._load(directory)
+        settings = self.settings
+        if settings is None:
+            raise RuntimeError(
+                f"{self.name}: no tree settings recorded yet; run "
+                "`fintech-larper xgboost-validate` first (spec §3)"
+            )
+        directory, key = self.cache_entry(histories)
+        refit = pd.Timestamp(next(iter(histories.values())).index[-1])
+        record_path = directory / RECORD
+        if self.load_cached(histories):
             self._fits.append(_Fit(directory))
             log.info("%s %s: loaded cached boosters", self.name, refit.date())
             return
@@ -453,6 +535,7 @@ class XGBoostForecaster(Forecaster):
             "refit_date": refit.date().isoformat(),
             "key": key,
             "data_sha256": data_hash(histories),
+            "features": list(_shared_features(histories)),
             "settings": settings.as_dict(),
             "xgboost": xgboost_version(),
             "rows": rows_per_horizon,
@@ -465,6 +548,35 @@ class XGBoostForecaster(Forecaster):
         # not, so all five use identical models.
         self._load(directory)
         self._fits.append(_Fit(directory, trained=True))
+
+    def load_cached(self, histories: Mapping[str, pd.DataFrame]) -> bool:
+        """Load the boosters of an earlier fit on `histories`, after checking
+        its key and files; False if there is none."""
+        directory, key = self.cache_entry(histories)
+        record_path = directory / RECORD
+        if not record_path.exists():
+            return False
+        record = json.loads(record_path.read_text())
+        check_cached(
+            directory,
+            key,
+            record["key"],
+            [(name, record["files"].get(name)) for name in BOOSTER_FILES],
+        )
+        self._load(directory)
+        return True
+
+    def group_gain(self) -> dict[str, float]:
+        """The total gain of each feature group (FEATURE_GROUPS) over the
+        loaded boosters of all 20 horizons (V3 spec §4)."""
+        if not self._boosters:
+            raise RuntimeError(f"{self.name}: no boosters loaded")
+        group_of = {f: g for g, names in FEATURE_GROUPS.items() for f in names}
+        totals = dict.fromkeys(FEATURE_GROUPS, 0.0)
+        for booster in self._boosters:
+            for name, gain in booster.get_score(importance_type="total_gain").items():
+                totals[group_of[name]] += gain
+        return totals
 
     def _load(self, directory: Path) -> None:
         import xgboost as xgb
