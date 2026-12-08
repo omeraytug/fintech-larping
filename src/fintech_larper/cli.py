@@ -287,30 +287,37 @@ def cmd_report(args: argparse.Namespace) -> int:
         build_report,
         cost_table,
         format_report,
-        load_forecasts,
+        load_comparison,
         save_report,
     )
     from fintech_larper.evaluation.runner import latest_backtest
     from fintech_larper.models import MODELS
 
-    names = list(dict.fromkeys([args.baseline, *args.models]))  # baseline first
-    unknown = [n for n in names if n not in MODELS]
+    unknown = [n for n in [args.baseline, *args.models] if n not in MODELS]
     if unknown:
         print(f"unknown models: {unknown}; known: {sorted(MODELS)}", file=sys.stderr)
         return 2
-
     expected = SNAPSHOT_SHA256 if args.snapshot == SNAPSHOT_PATH else None
     bars = load_snapshot(args.snapshot, expected)
     sha = expected or content_hash(bars)
     engine = get_engine()
-    fc = load_forecasts(
+    baseline_version = args.baseline_input_version or args.input_version
+    fc, baseline = load_comparison(
         engine,
-        {n: MODELS[n].version for n in names},
+        args.models,
+        args.baseline,
+        {n: MODELS[n].version for n in [args.baseline, *args.models]},
         args.input_version,
+        baseline_version,
         args.tickers,
     )
+    names = list(dict.fromkeys([baseline, *args.models]))  # baseline first
+    current = [n for n in names if n != baseline or baseline == args.baseline]
     stored = fc.groupby("model").size().to_dict()
     out_dir = args.out_dir / args.input_version
+    if baseline != "naive":
+        # Keep the main tables, which are against naive.
+        out_dir = out_dir / f"baseline-{baseline}"
     if args.origins_from:
         # Score only forecasts whose origin (and so every target) is on or
         # after the date, e.g. a pretraining cutoff (spec §7).
@@ -323,7 +330,7 @@ def cmd_report(args: argparse.Namespace) -> int:
     report = build_report(
         joined,
         args.input_version,
-        baseline=args.baseline,
+        baseline=baseline,
         models=names,
         reps=args.reps,
         seed=args.seed,
@@ -331,8 +338,12 @@ def cmd_report(args: argparse.Namespace) -> int:
     report.pull = pull_table(joined, bars, reps=args.reps, seed=args.seed)
     runs = {
         n: latest_backtest(engine, n, MODELS[n].version, args.input_version)
-        for n in names
+        for n in current
     }
+    if baseline not in runs:
+        runs[baseline] = latest_backtest(
+            engine, args.baseline, MODELS[args.baseline].version, baseline_version
+        )
     report.cost = cost_table(runs, stored)
     report.origins_from = args.origins_from.isoformat() if args.origins_from else None
     print(format_report(report))
@@ -354,7 +365,7 @@ def _track_report(tracker, runs, report, written, snapshot_sha256, args) -> str:
 
     model_params, model_metrics = {}, {}
     for name in report.models:
-        version = MODELS[name].version
+        version = MODELS[name.split("@")[0]].version
         run = runs[name]
         params = {"model_version": version}
         if run is not None:
@@ -389,6 +400,76 @@ def _track_report(tracker, runs, report, written, snapshot_sha256, args) -> str:
         model_metrics=model_metrics,
         tags={"git_sha": current_git_sha() or "unknown"},
     )
+
+
+def cmd_xgboost_inner_check(args: argparse.Namespace) -> int:
+    """V2 spec §3's inner check: the recorded tree settings on the V1 inner
+    split, with the V1 and with the V2 features. Reported only; it selects
+    nothing. Results go to `--out`, which must not exist yet."""
+    import json
+    import time
+
+    if args.out.exists():
+        print(
+            f"{args.out} already holds an inner check. Move it away to start over",
+            file=sys.stderr,
+        )
+        return 1
+
+    from fintech_larper.data.snapshot import load_snapshot
+    from fintech_larper.evaluation.runner import _hardware, current_git_sha, stock_frame
+    from fintech_larper.models.xgb import (
+        XGBoostForecaster,
+        inner_score,
+        selected_settings,
+        xgboost_version,
+    )
+
+    settings = selected_settings()
+    if settings is None:
+        print("no XGBoost tree settings recorded yet", file=sys.stderr)
+        return 1
+    bars = load_snapshot(SNAPSHOT_PATH, SNAPSHOT_SHA256)
+    t0 = time.perf_counter()
+    scores = {
+        version: inner_score(
+            {t: stock_frame(bars, t, version) for t in SYMBOLS}, settings
+        )
+        for version in ("V1", "V2")
+    }
+    saved = {
+        "snapshot_sha256": SNAPSHOT_SHA256,
+        "git_sha": current_git_sha(),
+        "xgboost": xgboost_version(),
+        "hardware": _hardware(XGBoostForecaster()),
+        "wall_seconds": time.perf_counter() - t0,
+        "selected": settings.as_dict(),
+        "scores": scores,
+        "v2_minus_v1": scores["V2"]["valid_crps"] - scores["V1"]["valid_crps"],
+    }
+    args.out.parent.mkdir(parents=True, exist_ok=True)
+    args.out.write_text(json.dumps(saved, indent=1))
+    for version, score in scores.items():
+        print(f"{version}: validation CRPS {score['valid_crps']:.4f}")
+    print(f"V2 - V1: {saved['v2_minus_v1']:+.4f}; wrote {args.out}")
+
+    tracker = _tracker(args)
+    if tracker is not None:
+        metrics = {
+            "valid_crps_v1": scores["V1"]["valid_crps"],
+            "valid_crps_v2": scores["V2"]["valid_crps"],
+            "v2_minus_v1": saved["v2_minus_v1"],
+            "wall_seconds": saved["wall_seconds"],
+        }
+        _track_validation(
+            tracker,
+            "V2-xgboost-inner-check",
+            "xgboost inner check V1 vs V2",
+            saved,
+            args.out,
+            metrics,
+        )
+    return 0
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -426,6 +507,13 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("report", help="score stored forecasts; print and save")
     p.add_argument("models", nargs="+", help="model names, e.g. drift arima")
     p.add_argument("--baseline", default="naive")
+    p.add_argument(
+        "--baseline-input-version",
+        choices=sorted(INPUT_COLUMNS),
+        default=None,
+        help="take the baseline's forecasts from another input version "
+        "(default: --input-version); it is labelled <baseline>@<version>",
+    )
     p.add_argument("--input-version", default="V1", choices=sorted(INPUT_COLUMNS))
     p.add_argument("--tickers", nargs="+", default=list(SYMBOLS))
     p.add_argument("--snapshot", type=Path, default=SNAPSHOT_PATH)
@@ -462,6 +550,16 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p.add_argument("--no-track", action="store_true", help="skip MLflow logging")
     p.set_defaults(func=cmd_xgboost_validate)
+
+    p = sub.add_parser(
+        "xgboost-inner-check",
+        help="XGBoost V2: the fixed settings on the inner split, V1 vs V2 features",
+    )
+    p.add_argument(
+        "--out", type=Path, default=Path("data/reports/V2/xgboost-inner-check.json")
+    )
+    p.add_argument("--no-track", action="store_true", help="skip MLflow logging")
+    p.set_defaults(func=cmd_xgboost_inner_check)
 
     return parser
 

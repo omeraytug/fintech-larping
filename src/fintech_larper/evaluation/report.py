@@ -80,6 +80,37 @@ def load_forecasts(
     return df
 
 
+def load_comparison(
+    engine: Engine,
+    models: Sequence[str],
+    baseline: str,
+    versions: Mapping[str, str],
+    input_version: str,
+    baseline_version: str | None = None,
+    tickers: Sequence[str] = SYMBOLS,
+) -> tuple[pd.DataFrame, str]:
+    """`load_forecasts` for `models` and `baseline` ({name: model_version} in
+    `versions`). The baseline may come from another input version (e.g.
+    XGBoost V1 against XGBoost V2): its rows are then labelled
+    `<baseline>@<baseline_version>`. Returns the forecasts and the baseline's
+    label."""
+    baseline_version = baseline_version or input_version
+    if baseline_version == input_version:
+        names = list(dict.fromkeys([baseline, *models]))
+        fc = load_forecasts(
+            engine, {n: versions[n] for n in names}, input_version, tickers
+        )
+        return fc, baseline
+    label = f"{baseline}@{baseline_version}"
+    base = load_forecasts(
+        engine, {baseline: versions[baseline]}, baseline_version, tickers
+    ).assign(model=label)
+    rest = load_forecasts(
+        engine, {n: versions[n] for n in dict.fromkeys(models)}, input_version, tickers
+    )
+    return pd.concat([base, rest], ignore_index=True), label
+
+
 def attach_actuals(fc: pd.DataFrame, bars: pd.DataFrame) -> pd.DataFrame:
     """Add `origin_close` (P_t) and `actual` (close at the target date)."""
     close = bars[["ticker", "session_date", "close"]]
