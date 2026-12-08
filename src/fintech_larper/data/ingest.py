@@ -4,7 +4,8 @@ A run stores three datasets: the stocks' daily bars, the market series
 (`MARKET_SYMBOLS`) and the stocks' past earnings release times. It is
 all-or-nothing: everything is fetched and validated first, and rows are only
 written if every series passes. Each run is recorded in `ingestion_runs`.
-Writes are upserts, so re-running is idempotent.
+Bars are upserted; the stocks' earnings in the fetched range are replaced, so
+a release Yahoo moved does not leave its old row. Re-running is idempotent.
 """
 
 import logging
@@ -14,7 +15,7 @@ from datetime import date, timedelta
 
 import pandas as pd
 import yfinance as yf
-from sqlalchemy import Connection, Engine, Table, func, insert, update
+from sqlalchemy import Connection, Engine, Table, delete, func, insert, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 
 from fintech_larper.calendar import reaction_sessions, xnys_sessions
@@ -223,6 +224,26 @@ def upsert_rows(conn: Connection, table: Table, df: pd.DataFrame, run_id: int) -
     return len(records)
 
 
+def delete_earnings(
+    conn: Connection, tickers: list[str], start: date, end: date
+) -> int:
+    """Delete the tickers' events released in [start, end) (New York dates).
+
+    Ingest replaces this range with the validated download: a release Yahoo
+    has moved to another session would otherwise leave its old row behind.
+    """
+    after = pd.Timestamp(start, tz=MARKET_TZ)
+    before = pd.Timestamp(end, tz=MARKET_TZ)
+    result = conn.execute(
+        delete(earnings_events).where(
+            earnings_events.c.ticker.in_(tickers),
+            earnings_events.c.release_time >= after,
+            earnings_events.c.release_time < before,
+        )
+    )
+    return result.rowcount
+
+
 def _start_run(engine: Engine, tickers: list[str], start: date, end: date) -> int:
     with engine.begin() as conn:
         return conn.execute(
@@ -304,6 +325,8 @@ def ingest(
             raise IngestionValidationError(failed)
 
         with engine.begin() as conn:
+            replaced = delete_earnings(conn, tickers, earnings_start, end)
+            log.info("Replacing %d stored earnings event(s)", replaced)
             rows = {
                 table.name: upsert_rows(
                     conn, table, pd.concat(dfs, ignore_index=True), run_id

@@ -135,6 +135,25 @@ def test_failed_validation_writes_nothing(engine: Engine) -> None:
     assert run.finished_at is not None
 
 
+def test_moved_earnings_release_replaces_the_old_row(engine: Engine) -> None:
+    run_ingest(engine)
+    original = load_earnings(engine, ["NVDA"])
+
+    def moved(ticker: str) -> pd.DataFrame:
+        # Yahoo corrects the third release from 16:00 to 07:00 the same day.
+        raw = fake_earnings(ticker).sort_index()
+        index = raw.index.to_list()
+        index[2] = index[2] - pd.Timedelta(hours=9)
+        return raw.set_axis(pd.DatetimeIndex(index, name=raw.index.name))
+
+    run_ingest(engine, fetch_earnings=moved)
+    events = load_earnings(engine, ["NVDA"])
+
+    assert len(events) == len(original)
+    assert events["session_date"][2] < original["session_date"][2]
+    assert count(engine, earnings_events) == 2 * 5
+
+
 def test_failed_earnings_writes_no_bars(engine: Engine) -> None:
     def missing_event(ticker: str) -> pd.DataFrame:
         raw = fake_earnings(ticker)

@@ -501,7 +501,12 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p.set_defaults(func=cmd_ingest)
 
-    p = sub.add_parser("snapshot", help="export a frozen Parquet snapshot")
+    p = sub.add_parser(
+        "snapshot",
+        help="export frozen Parquet snapshots",
+        description="File names carry each dataset's range; config.py pins the "
+        "files of the default ranges. An existing file is never overwritten.",
+    )
     p.add_argument("--out-dir", type=Path, default=Path("data/snapshots"))
     p.add_argument("--start", type=_date, default=HISTORY_START)
     p.add_argument(
