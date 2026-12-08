@@ -32,6 +32,8 @@ model-appropriate information.
 - [Data pipeline](docs/DATA.md) — ingestion, validation, tables, snapshots
 - [EDA findings](docs/EDA_FINDINGS.md) — what the data looks like and what it implies
 - [V1 experiment spec](docs/V1_EXPERIMENT_SPEC.md) — the frozen evaluation protocol
+- [V2 experiment spec](docs/V2_EXPERIMENT_SPEC.md) — what changes when volume is added
+- [V3 experiment spec](docs/V3_EXPERIMENT_SPEC.md) — what changes when market context (S&P 500, VIX) and earnings timing are added
 - [Baseline results](docs/BASELINE_RESULTS.md) — naive, drift, ARIMA: the bar to beat
 - [TimesFM-3 results](docs/TIMESFM3_RESULTS.md) — zero-shot foundation model vs the baselines
 - [Kronos-base results](docs/KRONOS_RESULTS.md) — zero-shot candlestick foundation model; worst V1 model (strong pull toward the recent mean, intervals too narrow)
