@@ -121,7 +121,8 @@ metric decisions are final and metric changes never require re-running models.
 - [x] XGBoost V2 inner check, backtest (run 12) and results: `XGBOOST_V2_RESULTS.md` (volume changes nothing that matters: CRPS 0.9992 against XGBoost V1 over all horizons, median unchanged)
 - [x] V3 data: S&P 500 and VIX series and past earnings release times, validated and frozen in their own snapshots (`DATA.md`); earnings dates are announced only 15–21 sessions ahead, so models may use past events only
 - [x] V3 spec (`V3_EXPERIMENT_SPEC.md`), XGBoost first: V2 plus 8 market (S&P 500, VIX) and 2 earnings-timing features, V1's tree settings, paired against XGBoost V2 (committed before any V3 training)
-- [ ] XGBoost V3 inner check, backtest and results, paired against XGBoost V1 and `naive-vol60`
+- [x] V3 pipeline: inputs built from the three verified snapshots (`data/inputs.py`), with a test that recomputes the earnings columns with the events cut at each session; XGBoost's market and earnings features; the earnings-window split in `report --earnings-windows`; feature-group gain shares in `xgboost-gain`
+- [ ] XGBoost V3 inner check, backtest and results, paired against XGBoost V2 (primary), XGBoost V1 and `naive-vol60`
 - [ ] V1 results write-up
 
 ## Later

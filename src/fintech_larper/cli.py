@@ -79,15 +79,15 @@ def cmd_snapshot(args: argparse.Namespace) -> int:
 
 def cmd_backtest(args: argparse.Namespace) -> int:
     from fintech_larper.data.db import get_engine, init_db
-    from fintech_larper.data.snapshot import content_hash, load_snapshot
+    from fintech_larper.data.inputs import load_inputs
     from fintech_larper.evaluation.runner import run_backtest
     from fintech_larper.models import MODELS
 
-    # The frozen V1 snapshot is verified against its recorded hash; any other
-    # snapshot file is accepted and its own hash is recorded with the run.
-    expected = SNAPSHOT_SHA256 if args.snapshot == SNAPSHOT_PATH else None
-    bars = load_snapshot(args.snapshot, expected)
-    sha = expected or content_hash(bars)
+    # The frozen bars snapshot is verified against its recorded hash; any
+    # other bars file is accepted and its own hash is recorded with the run.
+    # V3 also reads the market and earnings snapshots, always verified.
+    bars, hashes = load_inputs(args.input_version, args.snapshot)
+    sha = hashes.pop("bars")
 
     engine = get_engine()
     init_db(engine)  # creates any new tables (e.g. backtest_runs)
@@ -101,6 +101,7 @@ def cmd_backtest(args: argparse.Namespace) -> int:
             args.input_version,
             args.tickers,
             tracker=tracker,
+            input_snapshots=hashes or None,
         )
         print(
             f"{name} {args.input_version}: run {result.run_id}, "
@@ -338,6 +339,11 @@ def cmd_report(args: argparse.Namespace) -> int:
             return 2
         out_dir = out_dir / f"origins-from-{args.origins_from}"
     joined = attach_actuals(fc, bars)
+    earnings = None
+    if args.earnings_windows:
+        from fintech_larper.data.inputs import load_earnings_snapshot
+
+        earnings = load_earnings_snapshot()
     report = build_report(
         joined,
         args.input_version,
@@ -345,6 +351,7 @@ def cmd_report(args: argparse.Namespace) -> int:
         models=names,
         reps=args.reps,
         seed=args.seed,
+        earnings=earnings,
     )
     report.pull = pull_table(joined, bars, reps=args.reps, seed=args.seed)
     runs = {
@@ -412,12 +419,18 @@ def _track_report(
 
 
 def cmd_xgboost_inner_check(args: argparse.Namespace) -> int:
-    """V2 spec §3's inner check: the recorded tree settings on the V1 inner
-    split, with the V1 and with the V2 features. Reported only; it selects
-    nothing. Results go to `--out`, which must not exist yet."""
+    """The inner check of V2 spec §3 and V3 spec §3: the recorded tree
+    settings on the V1 inner split, with the features of two input versions
+    (default V1 and V2). Reported only; it selects nothing. Results go to
+    `--out` (default data/reports/<later version>/), which must not exist."""
     import json
     import time
 
+    first, second = args.input_versions
+    if first == second:
+        print("give two different input versions", file=sys.stderr)
+        return 2
+    args.out = args.out or Path(f"data/reports/{second}/xgboost-inner-check.json")
     if args.out.exists():
         print(
             f"{args.out} already holds an inner check. Move it away to start over",
@@ -425,7 +438,7 @@ def cmd_xgboost_inner_check(args: argparse.Namespace) -> int:
         )
         return 1
 
-    from fintech_larper.data.snapshot import load_snapshot
+    from fintech_larper.data.inputs import load_inputs
     from fintech_larper.evaluation.runner import _hardware, current_git_sha, stock_frame
     from fintech_larper.models.xgb import (
         XGBoostForecaster,
@@ -438,46 +451,115 @@ def cmd_xgboost_inner_check(args: argparse.Namespace) -> int:
     if settings is None:
         print("no XGBoost tree settings recorded yet", file=sys.stderr)
         return 1
-    bars = load_snapshot(SNAPSHOT_PATH, SNAPSHOT_SHA256)
+    # The V3 bars hold every earlier version's columns too.
+    bars, hashes = load_inputs("V3" if "V3" in args.input_versions else "V1")
     t0 = time.perf_counter()
     scores = {
         version: inner_score(
             {t: stock_frame(bars, t, version) for t in SYMBOLS}, settings
         )
-        for version in ("V1", "V2")
+        for version in (first, second)
     }
+    difference = f"{second.lower()}_minus_{first.lower()}"
     saved = {
-        "snapshot_sha256": SNAPSHOT_SHA256,
+        "snapshot_sha256": hashes.pop("bars"),
+        **({"input_snapshots": hashes} if hashes else {}),
         "git_sha": current_git_sha(),
         "xgboost": xgboost_version(),
         "hardware": _hardware(XGBoostForecaster()),
         "wall_seconds": time.perf_counter() - t0,
         "selected": settings.as_dict(),
         "scores": scores,
-        "v2_minus_v1": scores["V2"]["valid_crps"] - scores["V1"]["valid_crps"],
+        difference: scores[second]["valid_crps"] - scores[first]["valid_crps"],
     }
     args.out.parent.mkdir(parents=True, exist_ok=True)
     args.out.write_text(json.dumps(saved, indent=1))
     for version, score in scores.items():
         print(f"{version}: validation CRPS {score['valid_crps']:.4f}")
-    print(f"V2 - V1: {saved['v2_minus_v1']:+.4f}; wrote {args.out}")
+    print(f"{second} - {first}: {saved[difference]:+.4f}; wrote {args.out}")
 
     tracker = _tracker(args)
     if tracker is not None:
         metrics = {
-            "valid_crps_v1": scores["V1"]["valid_crps"],
-            "valid_crps_v2": scores["V2"]["valid_crps"],
-            "v2_minus_v1": saved["v2_minus_v1"],
+            f"valid_crps_{first.lower()}": scores[first]["valid_crps"],
+            f"valid_crps_{second.lower()}": scores[second]["valid_crps"],
+            difference: saved[difference],
             "wall_seconds": saved["wall_seconds"],
         }
         _track_validation(
             tracker,
-            "V2-xgboost-inner-check",
-            "xgboost inner check V1 vs V2",
+            f"{second}-xgboost-inner-check",
+            f"xgboost inner check {first} vs {second}",
             saved,
             args.out,
             metrics,
         )
+    return 0
+
+
+def cmd_xgboost_gain(args: argparse.Namespace) -> int:
+    """V3 spec §4's feature-group diagnostic: the share of XGBoost's total
+    gain from the OHLC, volume, market and earnings features, at each refit
+    of the backtest (summed over the 20 horizon boosters), at the last refit
+    and averaged over all refits. Reads the cached boosters of the backtest,
+    found by the same key the backtest used; trains nothing."""
+    import json
+
+    import pandas as pd
+
+    from fintech_larper.data.inputs import load_inputs
+    from fintech_larper.evaluation.runner import stock_frame
+    from fintech_larper.evaluation.walk_forward import (
+        forecast_origins,
+        history_until,
+        refit_dates,
+    )
+    from fintech_larper.models.xgb import FEATURE_GROUPS, XGBoostForecaster
+
+    bars, hashes = load_inputs(args.input_version)
+    frames = {t: stock_frame(bars, t, args.input_version) for t in SYMBOLS}
+    origins = {t: forecast_origins(f.index) for t, f in frames.items()}
+    first = origins[SYMBOLS[0]]
+    if any(not o.equals(first) for o in origins.values()):
+        print("the stocks have different origins", file=sys.stderr)
+        return 1
+    model = XGBoostForecaster()
+    gains = {}
+    for refit in refit_dates(first, model.refit_every):
+        cut = {t: history_until(f, refit) for t, f in frames.items()}
+        if not model.load_cached(cut):
+            print(
+                f"no cached {args.input_version} fit for {refit.date()}: run "
+                f"`fintech-larper backtest xgboost --input-version "
+                f"{args.input_version}` first",
+                file=sys.stderr,
+            )
+            return 1
+        gains[refit.date().isoformat()] = model.group_gain()
+    table = pd.DataFrame.from_dict(gains, orient="index")[list(FEATURE_GROUPS)]
+    shares = table.div(table.sum(axis=1), axis=0)
+    saved = {
+        "input_version": args.input_version,
+        "snapshots": hashes,
+        "refits": len(shares),
+        "last_refit": shares.index[-1],
+        "share_last_refit": shares.iloc[-1].to_dict(),
+        "share_mean_over_refits": shares.mean().to_dict(),
+        "share_by_refit": shares.to_dict(orient="index"),
+        "total_gain_by_refit": table.to_dict(orient="index"),
+    }
+    out = args.out or Path(f"data/reports/{args.input_version}/xgboost-gain.json")
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(json.dumps(saved, indent=1))
+    summary = pd.DataFrame(
+        {
+            f"last refit ({shares.index[-1]})": shares.iloc[-1],
+            f"mean over {len(shares)} refits": shares.mean(),
+        }
+    )
+    print("Share of total gain by feature group")
+    print(summary.to_string(float_format="{:.3f}".format))
+    print(f"wrote {out}")
     return 0
 
 
@@ -555,6 +637,12 @@ def build_parser() -> argparse.ArgumentParser:
         help="score only origins on or after this date (e.g. a pretraining "
         "cutoff); tables go to <out-dir>/<V>/origins-from-<date>/",
     )
+    p.add_argument(
+        "--earnings-windows",
+        action="store_true",
+        help="also split relative CRPS by whether the forecast window holds an "
+        "earnings session (V3 spec §4; reads the earnings snapshot)",
+    )
     p.add_argument("--no-track", action="store_true", help="skip MLflow logging")
     p.set_defaults(func=cmd_report)
 
@@ -581,13 +669,38 @@ def build_parser() -> argparse.ArgumentParser:
 
     p = sub.add_parser(
         "xgboost-inner-check",
-        help="XGBoost V2: the fixed settings on the inner split, V1 vs V2 features",
+        help="XGBoost: the fixed settings on the inner split, with the features "
+        "of two input versions (default V1 vs V2)",
     )
     p.add_argument(
-        "--out", type=Path, default=Path("data/reports/V2/xgboost-inner-check.json")
+        "--input-versions",
+        nargs=2,
+        choices=sorted(INPUT_COLUMNS),
+        default=["V1", "V2"],
+        metavar="V",
+    )
+    p.add_argument(
+        "--out",
+        type=Path,
+        default=None,
+        help="default: data/reports/<second version>/xgboost-inner-check.json",
     )
     p.add_argument("--no-track", action="store_true", help="skip MLflow logging")
     p.set_defaults(func=cmd_xgboost_inner_check)
+
+    p = sub.add_parser(
+        "xgboost-gain",
+        help="XGBoost: share of total gain by feature group over the backtest's "
+        "cached refits (V3 spec §4)",
+    )
+    p.add_argument("--input-version", default="V3", choices=sorted(INPUT_COLUMNS))
+    p.add_argument(
+        "--out",
+        type=Path,
+        default=None,
+        help="default: data/reports/<input version>/xgboost-gain.json",
+    )
+    p.set_defaults(func=cmd_xgboost_gain)
 
     return parser
 

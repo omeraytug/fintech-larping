@@ -1,14 +1,19 @@
 from datetime import date
 
+import numpy as np
 import pandas as pd
 import pytest
 
 from fintech_larper.data.ingest import normalize_history
+from fintech_larper.evaluation.metrics import score
 from fintech_larper.evaluation.report import (
+    WINDOWS,
     attach_actuals,
     build_report,
     cost_table,
+    earnings_in_window,
     format_report,
+    relative_by_earnings_window,
     save_report,
 )
 from fintech_larper.models.baselines import DriftForecaster, NaiveForecaster
@@ -163,3 +168,70 @@ def test_comparison_sources_label_a_baseline_from_another_input_version() -> Non
         "naive-vol60": ("naive-vol60", "V2"),
     }
     assert next(iter(sources)) == "xgboost@V1"  # the baseline comes first
+
+
+# --- Earnings windows (V3 spec §4) ---------------------------------------------
+
+
+@pytest.fixture(scope="module")
+def earnings(bars) -> pd.DataFrame:
+    sessions = pd.DatetimeIndex(sorted(bars["session_date"].unique()))
+    return pd.DataFrame(
+        {
+            "ticker": ["AAA", "AAA", "BBB"],
+            "session_date": sessions[[70, 100, 85]],
+        }
+    )
+
+
+def test_earnings_in_window_is_origin_exclusive_target_inclusive() -> None:
+    events = pd.DataFrame(
+        {"ticker": ["A", "B"], "session_date": pd.to_datetime(["2024-05-10"] * 2)}
+    )
+    fc = pd.DataFrame(
+        {
+            "ticker": ["A", "A", "A", "B", "C"],
+            "origin_date": pd.to_datetime(
+                ["2024-05-09", "2024-05-10", "2024-05-01", "2024-05-08", "2024-05-08"]
+            ),
+            "target_date": pd.to_datetime(
+                ["2024-05-10", "2024-05-13", "2024-05-09", "2024-05-14", "2024-05-14"]
+            ),
+        }
+    )
+    assert earnings_in_window(fc, events).tolist() == [True, False, False, True, False]
+
+
+def test_relative_crps_by_earnings_window(forecasts, bars, earnings) -> None:
+    scored = score(attach_actuals(forecasts, bars))
+    naive = scored[scored["model"] == "naive"]
+    inside = earnings_in_window(naive, earnings)
+    worse = naive.assign(
+        model="worse", crps=np.where(inside, 2 * naive["crps"], naive["crps"])
+    )
+    table = relative_by_earnings_window(
+        pd.concat([naive, worse]), earnings, "naive", reps=50
+    )
+    assert set(table["model"]) == {"worse"}
+    with_release = table[table["window"] == WINDOWS[True]]
+    without = table[table["window"] == WINDOWS[False]]
+    assert np.allclose(with_release[["estimate", "lo", "hi"]], 2)
+    assert np.allclose(without[["estimate", "lo", "hi"]], 1)
+    # h1–20 pools every horizon's forecasts of the group.
+    pooled = with_release.set_index("horizon").loc[0, "share"]
+    assert pooled == pytest.approx(inside.mean())
+
+
+def test_earnings_windows_are_printed_and_saved(forecasts, bars, earnings, tmp_path):
+    report = build_report(
+        attach_actuals(forecasts, bars),
+        "V3",
+        models=["naive", "drift"],
+        reps=50,
+        earnings=earnings,
+    )
+    text = format_report(report)
+    assert "Relative CRPS by earnings window" in text
+    assert "with release" in text and "without release" in text
+    written = save_report(report, tmp_path)
+    assert tmp_path / "earnings_windows.csv" in written

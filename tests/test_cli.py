@@ -17,6 +17,14 @@ def test_xgboost_inner_check_never_overwrites_its_record(tmp_path, capsys) -> No
     assert "Move it away" in capsys.readouterr().err
 
 
+def test_xgboost_inner_check_needs_two_different_versions(tmp_path, capsys) -> None:
+    out = tmp_path / "check.json"
+    args = ["xgboost-inner-check", "--input-versions", "V3", "V3", "--out", str(out)]
+    assert cli.main([*args, "--no-track"]) == 2
+    assert not out.exists()
+    assert "two different input versions" in capsys.readouterr().err
+
+
 class FakeTracker:
     def __init__(self) -> None:
         self.calls: list[tuple] = []
