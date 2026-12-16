@@ -5,6 +5,7 @@
 	xgboost-inner-check backtest-v2-baselines backtest-xgboost-v2 report-v2 report-v2-vs-v1 \
 	xgboost-inner-check-v3 backtest-v3-baselines backtest-xgboost-v3 xgboost-gain-v3 \
 	report-v3 report-v3-vs-v2 report-v3-vs-v1 \
+	vol-baselines-inner-check backtest-vol-baselines report-vol-baselines \
 	notebooks-strip notebooks-run
 
 # Unit tests: no database, MLflow server, torch or checkpoint needed.
@@ -213,6 +214,35 @@ report-v3-vs-v2:
 report-v3-vs-v1:
 	uv run fintech-larper report xgboost --baseline xgboost --baseline-input-version V1 --input-version V3
 	uv run fintech-larper report xgboost --baseline xgboost --baseline-input-version V1 --input-version V3 --origins-from 2024-07-01
+
+# --- Volatility baselines with an earnings jump (docs/VOL_BASELINES_SPEC.md) --
+# They read the V3 earnings timing, so they run under V3. naive-vol60 must be
+# stored under V3 first (`make backtest-v3-baselines`).
+
+VOL_MODELS := cc60-earn gk60-earn har-earn gjrt-earn
+
+# Reported only (spec §6, D15): the four and naive-vol60 on the V1 inner
+# split. Every snapshot is cut at 2021-12-31 on read.
+vol-baselines-inner-check:
+	uv run fintech-larper vol-baselines-inner-check
+
+backtest-vol-baselines:
+	uv run fintech-larper backtest $(VOL_MODELS) --input-version V3
+
+# Primary (spec §4): each model paired against naive-vol60, with the
+# earnings-window split. Then against naive (XGBoost V3 shown for reference),
+# the estimators against cc60-earn (same earnings treatment, another
+# normal-volatility estimate) and, descriptive only, each model paired against
+# XGBoost V3.
+report-vol-baselines:
+	uv run fintech-larper report $(VOL_MODELS) --baseline naive-vol60 --input-version V3 --earnings-windows
+	uv run fintech-larper report $(VOL_MODELS) --baseline naive-vol60 --input-version V3 --earnings-windows --origins-from 2024-07-01
+	uv run fintech-larper report naive-vol60 $(VOL_MODELS) xgboost --input-version V3
+	uv run fintech-larper report naive-vol60 $(VOL_MODELS) xgboost --input-version V3 --origins-from 2024-07-01
+	uv run fintech-larper report gk60-earn har-earn gjrt-earn --baseline cc60-earn --input-version V3 --earnings-windows
+	uv run fintech-larper report gk60-earn har-earn gjrt-earn --baseline cc60-earn --input-version V3 --earnings-windows --origins-from 2024-07-01
+	uv run fintech-larper report $(VOL_MODELS) --baseline xgboost --input-version V3 --earnings-windows
+	uv run fintech-larper report $(VOL_MODELS) --baseline xgboost --input-version V3 --earnings-windows --origins-from 2024-07-01
 
 # --- Notebooks --------------------------------------------------------------
 # Notebooks are committed without outputs (clean diffs); key figures are saved

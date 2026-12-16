@@ -19,6 +19,7 @@ schedule, which carries no price information.
 """
 
 from collections.abc import Mapping
+from datetime import date
 from pathlib import Path
 
 import numpy as np
@@ -143,6 +144,47 @@ def load_inputs(
     earnings = load_snapshot(earnings_path, EARNINGS_SNAPSHOT_SHA256)
     hashes |= {"market": MARKET_SNAPSHOT_SHA256, "earnings": EARNINGS_SNAPSHOT_SHA256}
     return add_v3_columns(bars, market, earnings), hashes
+
+
+def read_until(path: Path, until: date) -> pd.DataFrame:
+    """The rows of a snapshot with `session_date <= until`. Later rows are
+    dropped by the Parquet reader, before any of them reaches pandas."""
+    df = pd.read_parquet(path, filters=[("session_date", "<=", pd.Timestamp(until))])
+    df["session_date"] = pd.to_datetime(df["session_date"])
+    if df.empty:
+        raise ValueError(f"{path}: no rows on or before {until}")
+    return df
+
+
+def load_inputs_until(
+    until: date,
+    bars_path: Path = SNAPSHOT_PATH,
+    market_path: Path = MARKET_SNAPSHOT_PATH,
+    earnings_path: Path = EARNINGS_SNAPSHOT_PATH,
+) -> tuple[pd.DataFrame, pd.DataFrame, dict[str, str]]:
+    """The V3 bars and the earnings events up to `until` only, for checks
+    that must not see later data (an inner split: V1 spec §3).
+
+    Each snapshot is cut on read (`read_until`), so no row after `until` is
+    loaded. A row's V3 columns depend only on rows and events up to it
+    (spec §5), so they equal those of `load_inputs` on every kept row. The
+    content hashes of `load_inputs` need every row; the files' sha256 are
+    returned instead, to identify the files read.
+    """
+    from fintech_larper.models.cache import file_sha256
+
+    bars = read_until(bars_path, until)
+    market = read_until(market_path, until)
+    earnings = read_until(earnings_path, until)
+    hashes = {
+        name: file_sha256(path)
+        for name, path in (
+            ("bars", bars_path),
+            ("market", market_path),
+            ("earnings", earnings_path),
+        )
+    }
+    return add_v3_columns(bars, market, earnings), earnings, hashes
 
 
 def load_earnings_snapshot(path: Path = EARNINGS_SNAPSHOT_PATH) -> pd.DataFrame:

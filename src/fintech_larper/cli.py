@@ -497,6 +497,89 @@ def cmd_xgboost_inner_check(args: argparse.Namespace) -> int:
     return 0
 
 
+VOL_INNER_MODELS = (
+    "naive-vol60",
+    "cc60-earn",
+    "gk60-earn",
+    "har-earn",
+    "gjrt-earn",
+)
+
+
+def cmd_vol_baselines_inner_check(args: argparse.Namespace) -> int:
+    """The inner check of VOL_BASELINES_SPEC.md §6 (D15): the volatility
+    baselines and `naive-vol60` on the V1 inner split, relative CRPS against
+    `naive-vol60`, split by earnings window. Every snapshot is cut at
+    2021-12-31 on read. Reported only; it selects nothing. Results go to
+    `--out`, which must not exist."""
+    import json
+    import time
+
+    if args.out.exists():
+        print(
+            f"{args.out} already holds an inner check. Move it away to start over",
+            file=sys.stderr,
+        )
+        return 1
+
+    from fintech_larper.config import TRAIN_END
+    from fintech_larper.data.inputs import load_inputs_until
+    from fintech_larper.evaluation.inner import inner_check
+    from fintech_larper.evaluation.runner import _hardware, current_git_sha, stock_frame
+    from fintech_larper.models import MODELS
+
+    bars, earnings, hashes = load_inputs_until(TRAIN_END)
+    frames = {t: stock_frame(bars, t, "V3") for t in SYMBOLS}
+    t0 = time.perf_counter()
+    summary = inner_check(
+        [MODELS[name] for name in args.models], frames, args.baseline, earnings
+    )
+    saved = {
+        "data_until": str(TRAIN_END),
+        "file_sha256": hashes,
+        "git_sha": current_git_sha(),
+        "hardware": _hardware(),
+        "wall_seconds": time.perf_counter() - t0,
+        **summary,
+    }
+    args.out.parent.mkdir(parents=True, exist_ok=True)
+    args.out.write_text(json.dumps(saved, indent=1))
+    for row in saved["relative_crps"]:
+        if row["model"] != args.baseline:
+            print(
+                f"{row['model']:<12} {row['horizon']:>6}: {row['estimate']:.3f} "
+                f"[{row['lo']:.3f}, {row['hi']:.3f}]"
+            )
+    print(f"relative CRPS against {args.baseline}; wrote {args.out}")
+
+    tracker = _tracker(args)
+    if tracker is not None:
+        run = tracker.start_run(
+            "V3-vol-baselines-inner-check",
+            "vol baselines inner check",
+            tags={
+                "git_sha": saved["git_sha"] or "unknown",
+                "hardware": saved["hardware"],
+            },
+        )
+        tracker.log_params(
+            run,
+            {f"file_sha256_{k}": v for k, v in hashes.items()}
+            | {"until": str(TRAIN_END)},
+        )
+        tracker.log_metrics(
+            run,
+            {
+                f"rel_crps_{r['horizon']}/{r['model']}": r["estimate"]
+                for r in saved["relative_crps"]
+            }
+            | {"wall_seconds": saved["wall_seconds"]},
+        )
+        tracker.log_artifacts(run, [args.out])
+        tracker.end_run(run)
+    return 0
+
+
 def cmd_xgboost_gain(args: argparse.Namespace) -> int:
     """V3 spec §4's feature-group diagnostic: the share of XGBoost's total
     gain from the OHLC, volume, market and earnings features, at each refit
@@ -687,6 +770,21 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p.add_argument("--no-track", action="store_true", help="skip MLflow logging")
     p.set_defaults(func=cmd_xgboost_inner_check)
+
+    p = sub.add_parser(
+        "vol-baselines-inner-check",
+        help="Volatility baselines and naive-vol60 on the inner split, data up "
+        "to 2021-12-31 only (VOL_BASELINES_SPEC.md §6, D15)",
+    )
+    p.add_argument("--models", nargs="+", default=list(VOL_INNER_MODELS))
+    p.add_argument("--baseline", default="naive-vol60")
+    p.add_argument(
+        "--out",
+        type=Path,
+        default=Path("data/reports/V3/vol-baselines-inner-check.json"),
+    )
+    p.add_argument("--no-track", action="store_true", help="skip MLflow logging")
+    p.set_defaults(func=cmd_vol_baselines_inner_check)
 
     p = sub.add_parser(
         "xgboost-gain",
