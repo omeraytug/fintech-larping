@@ -36,7 +36,9 @@ make report-v3-vs-v1         # XGBoost V3 paired against XGBoost V1
 
 Numbers are read as in `BASELINE_RESULTS.md`: relative = model ÷ baseline,
 below 1 is better, brackets are the 95% paired block-bootstrap interval, \*
-means the interval lies entirely below 1.
+means the interval lies entirely below 1. The intervals are per comparison,
+not adjusted for the many horizons, stocks and splits reported here, so one
+interval that only just excludes 1 is weak evidence on its own.
 
 ## 1. Inner check (data up to 2021, before the backtest)
 
@@ -52,7 +54,8 @@ horizons:
   The largest differences are at h5–h10 (about 0.005).
 - V2's value reproduces the one in `XGBOOST_V2_RESULTS.md`. The check
   selects nothing; the backtest ran regardless, as pre-registered.
-- The stored record (`data/reports/V3/xgboost-inner-check.json`) shows
+- The stored record (`data/reports/V3/xgboost-inner-check.json`, local:
+  `data/` is gitignored) shows
   `57a882c-dirty`: an untracked folder of agent worktrees (`.claude/`, no
   project files) was present when it ran. Re-run on the clean tree at the
   same commit, it gives the same scores to every digit shown. The backtest
@@ -153,7 +156,8 @@ Paired against `naive-vol60`:
 | origins from 2024-07-01 | 0.974 [0.966, 0.980] \* | 0.977 [0.966, 0.988] \* | 1.011 [0.985, 1.032] | 0.994 [0.975, 1.010] |
 
 - **XGBoost V3 is the first model to beat naive on CRPS averaged over all
-  horizons** (0.983, all origins). XGBoost V1 was 0.992 [0.978, 1.005].
+  horizons** (0.983, all origins). XGBoost V1 was 0.992 [0.978, 1.005]. It
+  does not hold in the clean period: 0.988 [0.966, 1.010].
 - **Against `naive-vol60` its short-horizon edge nearly triples at h5**:
   2.2% (V1: 0.8%). At h1 it is 2.1% (V1: 1.8%). At h20 there is still
   nothing, and over all horizons the interval still includes 1.
