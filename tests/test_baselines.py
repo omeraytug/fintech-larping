@@ -35,6 +35,12 @@ def test_registry() -> None:
         "gk60-earn",
         "har-earn",
         "gjrt-earn",
+        # Built from stored forecasts (COMBINATION_SPEC.md).
+        "combo-3",
+        "xgboost-aci",
+        "naive-vol60-aci",
+        "timesfm3-aci",
+        "combo-3-aci",
     }
 
 
