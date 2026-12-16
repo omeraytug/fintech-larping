@@ -38,7 +38,7 @@ def test_registry() -> None:
         # Built from stored forecasts (COMBINATION_SPEC.md).
         "combo-3",
         "xgboost-aci",
-        "naive-vol60-aci",
+        "cc60-earn-aci",
         "timesfm3-aci",
         "combo-3-aci",
     }

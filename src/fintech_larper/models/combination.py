@@ -18,9 +18,9 @@ import numpy as np
 import pandas as pd
 
 from fintech_larper.models.base import Forecaster
-from fintech_larper.models.baselines import VolScaledNaiveForecaster
 from fintech_larper.models.stored import StoredForecasts, origin_of
 from fintech_larper.models.timesfm import TimesFM3Forecaster
+from fintech_larper.models.vol_baselines import CloseVolEarningsForecaster
 from fintech_larper.models.xgb import XGBoostForecaster
 
 
@@ -64,7 +64,7 @@ class QuantileAverage(Forecaster):
 
 
 class Combo3(QuantileAverage):
-    """XGBoost, TimesFM-3 and naive-vol60, equal weights (spec §3.1)."""
+    """XGBoost, TimesFM-3 and cc60-earn, equal weights (spec §3.1)."""
 
     name = "combo-3"
-    sources = (XGBoostForecaster, TimesFM3Forecaster, VolScaledNaiveForecaster)
+    sources = (XGBoostForecaster, TimesFM3Forecaster, CloseVolEarningsForecaster)

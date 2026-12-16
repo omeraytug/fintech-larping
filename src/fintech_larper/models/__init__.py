@@ -11,8 +11,8 @@ from fintech_larper.models.combination import Combo3
 from fintech_larper.models.kronos import KronosForecaster
 from fintech_larper.models.kronos_ft import KronosFineTunedForecaster
 from fintech_larper.models.recalibration import (
+    CloseVolEarningsACI,
     Combo3ACI,
-    NaiveVol60ACI,
     TimesFM3ACI,
     XGBoostACI,
 )
@@ -43,7 +43,7 @@ MODELS: dict[str, type[Forecaster]] = {
         # Built from stored forecasts (docs/COMBINATION_SPEC.md).
         Combo3,
         XGBoostACI,
-        NaiveVol60ACI,
+        CloseVolEarningsACI,
         TimesFM3ACI,
         Combo3ACI,
     )

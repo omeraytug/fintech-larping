@@ -3,7 +3,7 @@
 Two post-processing methods built only from forecasts that are already
 stored under V3: an equal-weight quantile average of three models
 (`combo-3`), and online recalibration of quantile levels with adaptive
-conformal inference (`xgboost-aci`, `naive-vol60-aci`, `timesfm3-aci`,
+conformal inference (`xgboost-aci`, `cc60-earn-aci`, `timesfm3-aci`,
 `combo-3-aci`). This file fixes both
 before any of their forecasts exist. Later changes go in the changelog at
 the bottom, with the reason.
@@ -11,16 +11,20 @@ the bottom, with the reason.
 **Status: decided.** The choices in §7 were confirmed by the user on
 2026-12-16, after an independent review that used only published evidence,
 synthetic data and project practice (no stored 2022+ forecast or outcome).
+**Amended the same day**, after the volatility baselines' results
+(`VOL_BASELINES_RESULTS.md`): `cc60-earn` replaces `naive-vol60` as a
+member, as the primary baseline and as a recalibrated source (changelog).
 No combined or recalibrated forecast exists yet.
 
 **Caveat: the members' results have already been seen.**
-- XGBoost, TimesFM-3 and `naive-vol60` were all scored before this file
-  was written (`XGBOOST_RESULTS.md`, `XGBOOST_V3_RESULTS.md`,
-  `TIMESFM3_RESULTS.md`, `NAIVE_VOL60_RESULTS.md`).
+- XGBoost, TimesFM-3 and `cc60-earn` were all scored before this file
+  was settled (`XGBOOST_RESULTS.md`, `XGBOOST_V3_RESULTS.md`,
+  `TIMESFM3_RESULTS.md`, `VOL_BASELINES_RESULTS.md`).
 - The members were chosen because of those results: XGBoost and TimesFM-3
   are the two models with a significant CRPS edge at h1, and both Kronos
   models are worse than naive. XGBoost V3 replaced V1 after V3's result
-  was known (§7, decision 1).
+  was known, and `cc60-earn` replaced `naive-vol60` after its result was
+  known: it is the best model so far (§7, decision 1).
 - So a good result for `combo-3` is not a clean out-of-sample test of
   combining. The paired comparison against the best member (§4) is the
   test that matters: selection helps the members as much as the
@@ -42,9 +46,16 @@ No combined or recalibrated forecast exists yet.
   `NAIVE_VOL60_RESULTS.md` §2). Their intervals adapt in different ways: XGBoost has a
   heavy-tailed shape, TimesFM-3 a sharper centre. A combination may keep
   both edges.
-- The Gaussian baselines are too wide in the centre at h1 (the 50%
-  interval covers 0.57–0.59), and TimesFM-3's tails are too thin (4.5% of
-  outcomes below q0.025). Online recalibration targets exactly this.
+- `cc60-earn` beats XGBoost V3 by 1.8% on CRPS over h1–20, most of it
+  from the earnings calendar (`VOL_BASELINES_RESULTS.md` §3–4). XGBoost
+  and TimesFM-3 adapt their intervals from the price history in other
+  ways. Whether that adds to the earnings jump is the combination's
+  question.
+- Calibration is imperfect in different ways: `naive-vol60` is too wide in
+  the centre at h1 (the 50% interval covers 0.56), `cc60-earn` is close in
+  the centre (0.53) but a little thin in the tails (3.5% of outcomes below
+  its h1 q0.025), and TimesFM-3's tails are thinner (4.5%). Online
+  recalibration targets exactly this.
 
 ## 2. Inputs
 
@@ -59,19 +70,21 @@ otherwise: the snapshot, the 1,173 daily origins per stock, horizons
   | Model | Backtest run | Forecasts |
   |---|---|---|
   | `xgboost` | 15 | 117,300 |
-  | `naive-vol60` | 14 | 117,300 |
+  | `cc60-earn` | 16 | 117,300 |
   | `timesfm3` | new: `make backtest-timesfm-v3` | 117,300 expected |
   | `combo-3` (for `combo-3-aci`) | from this spec | 117,300 expected |
 
   The derived run records the runs it actually read (§6).
 - **TimesFM-3 under V3.** TimesFM-3 reads the close only, and the V3 input
   holds the same sessions and closes as V1, so its V3 forecasts should equal
-  its V1 forecasts (run 4), as `naive-vol60`'s did. This is checked after
+  its V1 forecasts (run 4), as `naive-vol60`'s V3 forecasts equal its V1
+  ones. This is checked after
   the run and reported; a difference stops the work until it is explained.
   Storing it under V3 lets every member be read under one input version
   with no code change.
 - **Information set:** the sources use V3 information (XGBoost the market
-  and earnings features; TimesFM-3 and `naive-vol60` the close alone). The
+  and earnings features; `cc60-earn` the close and the past earnings
+  releases, `VOL_BASELINES_SPEC.md`; TimesFM-3 the close alone). The
   derived models add the closes up to the origin, for recalibration. They
   are stored under input version V3.
 - **Timing:** unchanged. A derived forecast at origin `t` is made after the
@@ -88,7 +101,7 @@ only up to the origin.
 
 ### 3.1 Quantile averaging: `combo-3`
 
-- **Members, fixed now:** `xgboost`, `timesfm3` and `naive-vol60`, V3 runs,
+- **Members, fixed now:** `xgboost`, `timesfm3` and `cc60-earn`, V3 runs,
   model version 1. Nothing else. Members are the same at every horizon:
   choosing them per horizon would use TimesFM-3's already-seen h20 loss.
 - **Weights, fixed now:** equal, 1/3 each. They are not tuned on the
@@ -99,7 +112,7 @@ only up to the origin.
     need the members re-run on the inner period first, a separate spec.
 - **Rule:** at each origin, stock, horizon and level τ:
 
-  `q̂_τ(combo-3) = exp( (ln q̂_τ(xgboost) + ln q̂_τ(timesfm3) + ln q̂_τ(naive-vol60)) / 3 )`
+  `q̂_τ(combo-3) = exp( (ln q̂_τ(xgboost) + ln q̂_τ(timesfm3) + ln q̂_τ(cc60-earn)) / 3 )`
 
   - This is the mean of the members' quantiles in log price, i.e. the
     geometric mean of their prices. The metrics are in log space, and the
@@ -121,12 +134,15 @@ only up to the origin.
   refuses to score models whose rows differ (`bootstrap.metric_cube`), so
   `combo-3` is always scored on exactly the rows of its members and the
   baselines. All three source runs hold the full 117,300 forecasts.
-- **Hypothesis**, stated before any `combo-3` forecast exists:
-  - CRPS against `naive-vol60`: below 1 at h1 and h5, about as low as
-    XGBoost V3's or lower (0.974 at h1 in the clean period). At h20 between
-    the members: TimesFM-3's h20 loss (1.042) is diluted to a third.
-  - It may keep both h1 edges: against XGBoost and against TimesFM-3
-    paired, at or below 1 at h1.
+- **Hypothesis**, stated before any `combo-3` forecast exists. With
+  `cc60-earn` as the strongest member, beating it is uncertain:
+  - CRPS against `cc60-earn`: about 1 at h1 and h5. Averaging makes the
+    intervals sharper, but it dilutes the earnings jump to a third, so in
+    windows that hold a release `combo-3` is expected to be worse than
+    `cc60-earn`, and outside them slightly better. Worse at h20, where
+    TimesFM-3 is weakest (1.020 against naive at h20, V1, against
+    `cc60-earn`'s 0.976).
+  - Against XGBoost and against TimesFM-3, paired: below 1 at h1 and h5.
   - MAE: level with naive at h1 and h5. At h20 possibly slightly worse,
     from TimesFM-3's trend following (its h20 MAE is 1.025).
   - Coverage between the members': the 50% interval near 0.50; the tails
@@ -135,7 +151,7 @@ only up to the origin.
 ### 3.2 Online recalibration: `<source>-aci`
 
 **Applied to** every member and the combination: `xgboost`
-(`xgboost-aci`), `naive-vol60` (`naive-vol60-aci`), `timesfm3`
+(`xgboost-aci`), `cc60-earn` (`cc60-earn-aci`), `timesfm3`
 (`timesfm3-aci`) and `combo-3` (`combo-3-aci`).
 
 **Method: ACI with one fixed step size**, γ = 0.005 (Gibbs & Candès 2021,
@@ -258,14 +274,14 @@ forecasts and closes up to that origin in order. Its output therefore
 depends only on them, not on which origins a resumed run skips (tested).
 
 **Hypothesis**, stated before any recalibrated forecast exists:
-- Coverage moves toward nominal: most for `naive-vol60` at short horizons
-  (50% coverage from 0.57 toward 0.50 at h1), least at h20, where each
-  chain has about 59 outcomes.
+- Coverage moves toward nominal: most for TimesFM-3's tails and at short
+  horizons, least at h20, where each chain has about 59 outcomes.
 - CRPS: small changes, within 1% of the source. CRPS rewards sharpness
   as well as calibration.
-  - `naive-vol60-aci` against `naive-vol60`: below 1 at h1; about 1 over
-    h1–20 (the synthetic `naive-vol60` rule gave 0.997 at h1 and 1.001
-    over h1–20).
+  - `cc60-earn-aci` against `cc60-earn`: about 1. Its coverage is
+    already close to nominal, and the synthetic Gaussian source gave 0.997
+    at h1 and 1.001 over h1–20. One level per chain cannot tell release
+    windows from the others, so it cannot add to the earnings jump.
   - `xgboost-aci` against `xgboost`: about 1, at most about 0.3% worse.
     XGBoost's coverage is already close to nominal, and on a calibrated
     source the synthetic check cost up to 0.3%.
@@ -282,14 +298,15 @@ h20, h1–20), the geometric mean across stocks and the 95% block-bootstrap
 intervals are those of V1 spec §5. A difference counts only if its
 interval excludes 1.
 
-- **Primary: each derived model against `naive-vol60`**, the bar any
-  interval improvement has to clear (`NAIVE_VOL60_RESULTS.md` §4):
-  relative CRPS and relative MAE.
+- **Primary: each derived model against `cc60-earn`**, the best model so
+  far and the bar any interval improvement has to clear
+  (`VOL_BASELINES_RESULTS.md` §8): relative CRPS and relative MAE, also
+  split by whether the window holds an earnings release (V3 spec §4).
 - **`combo-3` against each member:** against `xgboost`, against `timesfm3`
-  (and against `naive-vol60`, the primary). The combination helps only if
+  (and against `cc60-earn`, the primary). The combination helps only if
   it beats its best member at a horizon.
 - **Each recalibrated model against its source:** `xgboost-aci` against
-  `xgboost`, `naive-vol60-aci` against `naive-vol60` (in the primary
+  `xgboost`, `cc60-earn-aci` against `cc60-earn` (in the primary
   report), `timesfm3-aci` against `timesfm3`, `combo-3-aci` against
   `combo-3`.
 - **Calibration:** the existing coverage table of the report against
@@ -315,7 +332,7 @@ These add to V1 spec §7:
 | An outcome is used before it is known | Realized prices come only from the history the runner passes (rows up to the origin). An outcome is applied at its chain's next origin, whose session is its target date; the model stops with an error if a target is after the origin. Tests: changing every close after a date leaves earlier forecasts unchanged; changing the close at the origin changes that origin's h1 forecast and nothing earlier (a positive control of the timing). |
 | A resumed run differs from an uninterrupted one | The model replays all stored origins up to the current one. Tested. |
 | Settings tuned on 2022–2026 | None chosen on the backtest. Members and weights are fixed here; γ = 0.005 and the start come from the 2021 paper. The method (ACI over DtACI) and the delay handling were chosen on synthetic data only (§3.2). |
-| Members chosen by their results | Stated as a caveat at the top, including the switch to XGBoost V3 after its result; the decisive comparison is against the best member, paired. |
+| Members chosen by their results | Stated as a caveat at the top, including the switches to XGBoost V3 and to `cc60-earn` after their results; the decisive comparison is against the best member, paired. |
 | Source forecasts changed after the derived run | The run records the source backtest runs and a sha256 of the forecasts read (§6). A rerun of a source changes the hash. |
 | TimesFM-3's pretraining overlaps the test period | Inherited by `combo-3` and `combo-3-aci`. Per-year results and origins from 2024-07-01 are reported, as for TimesFM-3. |
 
@@ -342,7 +359,7 @@ confirmed the result on 2026-12-16.
 
 | # | Choice | Chosen | Decided by |
 |---|---|---|---|
-| 1 | Combination members | `xgboost` **V3**, `timesfm3`, `naive-vol60`, all stored under V3; changed from the draft (V1) | V3 holds V1's information and more, and a V1 combination would test a superseded member. Post-hoc: stated in the caveat; it does not touch the decisive paired test against the best member. Members per horizon rejected (would use TimesFM-3's seen h20 loss) |
+| 1 | Combination members | `xgboost` **V3**, `timesfm3`, **`cc60-earn`**, all stored under V3; changed from the draft (V1, `naive-vol60`) | `cc60-earn` replaced `naive-vol60` in the amendment: it beats `naive-vol60` by 2.8% and XGBoost V3 by 1.8% (`VOL_BASELINES_RESULTS.md`), so a combination with the weaker Gaussian would not test whether combining beats the best model. V3 holds V1's information and more, and a V1 combination would test a superseded member. Post-hoc: stated in the caveat; it does not touch the decisive paired test against the best member. Members per horizon rejected (would use TimesFM-3's seen h20 loss) |
 | 2 | Weights | Equal | No member has stored inner-split forecasts to learn weights on |
 | 3 | Averaging space | Log price | Consistency with the metrics and the V1 §4 rule; the difference is second order |
 | 4 | Missing member forecast | The run stops | Simplicity; all sources hold the full 117,300 forecasts |
@@ -367,3 +384,4 @@ confirmed the result on 2026-12-16.
 |---|---|---|
 | 2026-12-16 | Initial draft, written before any combined or recalibrated forecast exists: the `combo-3` quantile average with fixed members and equal weights; DtACI recalibration per stock, horizon, chain and level, with the 2024 paper's fixed settings; the paired comparisons; leakage review additions; the run record; open decisions. | `IMPROVEMENT_RESEARCH.md` §3.3 and §3.4: both use only stored forecasts, so they cost no model runs. The members' results were already seen; this is stated, and nothing is tuned on them. |
 | 2026-12-16 | Decisions settled (§7), before any derived forecast exists: members moved to XGBoost V3, with TimesFM-3 re-run under V3 and every member read under V3; recalibration by plain ACI with γ = 0.005 instead of DtACI; `timesfm3-aci` added; the synthetic check committed and rerun at the backtest's length with three scenarios and two seed sets; hypotheses for `naive-vol60-aci` and `xgboost-aci` revised from the synthetic check. | Independent review on literature and synthetic data only; confirmed by the user. XGBoost V3 superseded V1 (`XGBOOST_V3_RESULTS.md`). |
+| 2026-12-16 | Amendment, before any derived forecast exists: `cc60-earn` (run 16) replaces `naive-vol60` (run 14) as a `combo-3` member and as the primary baseline, and `cc60-earn-aci` replaces `naive-vol60-aci` (decision 15: every member is recalibrated). The primary report adds the earnings-window split. Hypotheses for `combo-3` and the recalibrated member rewritten. | `VOL_BASELINES_RESULTS.md`: `cc60-earn` is the best model so far. The swap was made after seeing that result, which the caveat at the top states. |

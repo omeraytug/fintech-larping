@@ -245,7 +245,7 @@ report-vol-baselines:
 	uv run fintech-larper report $(VOL_MODELS) --baseline xgboost --input-version V3 --earnings-windows
 	uv run fintech-larper report $(VOL_MODELS) --baseline xgboost --input-version V3 --earnings-windows --origins-from 2024-07-01
 # --- Combination and recalibration (docs/COMBINATION_SPEC.md) ---------------
-# Built from the stored V3 forecasts of xgboost (run 15), naive-vol60 (run 14)
+# Built from the stored V3 forecasts of xgboost (run 15), cc60-earn (run 16)
 # and timesfm3 (run it under V3 first: backtest-timesfm-v3); nothing is
 # trained. Each run records the source backtest runs and a hash of the
 # forecasts it read.
@@ -261,18 +261,19 @@ backtest-combo:
 # timesfm3-aci reads timesfm3 (no torch needed: only its stored forecasts);
 # combo-3-aci reads combo-3: run backtest-combo first.
 backtest-aci:
-	uv run fintech-larper backtest xgboost-aci naive-vol60-aci timesfm3-aci combo-3-aci --input-version V3
+	uv run fintech-larper backtest xgboost-aci cc60-earn-aci timesfm3-aci combo-3-aci --input-version V3
 
-COMBO_MODELS := naive-vol60 timesfm3 xgboost combo-3 naive-vol60-aci xgboost-aci timesfm3-aci combo-3-aci
+COMBO_MODELS := cc60-earn timesfm3 xgboost combo-3 cc60-earn-aci xgboost-aci timesfm3-aci combo-3-aci
 COMBO_OUT := --out-dir data/reports/combination --input-version V3
 
-# Spec §4: against naive (coverage tables), against naive-vol60 (primary),
-# combo-3 against each member, each recalibrated model against its source.
+# Spec §4: against naive (coverage tables), against cc60-earn (primary, with
+# the earnings-window split), combo-3 against each member, each recalibrated
+# model against its source.
 # All origins, then origins from 2024-07-01.
 report-combo:
 	for from in "" "--origins-from 2024-07-01"; do \
 		uv run fintech-larper report $(COMBO_MODELS) $(COMBO_OUT) $$from || exit 1; \
-		uv run fintech-larper report timesfm3 xgboost combo-3 naive-vol60-aci xgboost-aci timesfm3-aci combo-3-aci --baseline naive-vol60 $(COMBO_OUT) $$from || exit 1; \
+		uv run fintech-larper report timesfm3 xgboost combo-3 cc60-earn-aci xgboost-aci timesfm3-aci combo-3-aci --baseline cc60-earn --earnings-windows $(COMBO_OUT) $$from || exit 1; \
 		uv run fintech-larper report combo-3 xgboost-aci --baseline xgboost $(COMBO_OUT) $$from || exit 1; \
 		uv run fintech-larper report combo-3 timesfm3-aci --baseline timesfm3 $(COMBO_OUT) $$from || exit 1; \
 		uv run fintech-larper report combo-3-aci --baseline combo-3 $(COMBO_OUT) $$from || exit 1; \
