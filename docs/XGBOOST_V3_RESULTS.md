@@ -6,12 +6,14 @@ training rows and tree settings (`V3_EXPERIMENT_SPEC.md`, committed before
 any V3 training). The question is whether information from outside the
 stock's own prices improves the forecasts.
 
-**Answer: yes for the distribution, and almost all of it is earnings.**
+**Answer: yes for the distribution, and it sits in earnings windows.**
 Paired against XGBoost V2, V3's CRPS is 0.8% lower averaged over horizons and
 1.4% lower at h5, both significant. The gain sits almost entirely in the
 forecast windows that contain an earnings release (5–6% at h1 and h5). The
-market features carry a third of the trees' gain but improve nothing that
-can be measured. The median is unchanged.
+earnings features carry the largest share of the trees' gain. The market
+features carry a third, with no separate effect measured outside release
+windows; the run does not separate the two groups inside them (§4). The
+median is unchanged.
 
 **How to reproduce:**
 
@@ -127,13 +129,18 @@ Share of the trees' total gain by feature group (`make xgboost-gain-v3`):
 
 - **Two earnings features carry 42% of the gain**, more than the 19 OHLC
   features together.
-- **The market features carry 32% but no measurable CRPS gain.** Outside
-  release windows V3 is level with V2 at every horizon, and the spec's VIX
+- **The market features carry 32% of the gain, with no separate effect
+  measured.** Outside release windows V3 is level with V2 at h5 and h20
+  and very slightly worse at h1 (§3), and the spec's VIX
   hypothesis (gains at every horizon, largest at long ones) is not
   supported: h20 is 0.997 [0.990, 1.004]. As with volume in V2, the trees
   split on features that mostly repeat what `σ_t` and the range features
   already say. Gain importance is measured on training rows and does not
   prove that.
+- **The two groups are not separated inside release windows.** V3 added
+  both at once, so the run cannot say how much of the gain there comes
+  from the earnings features alone. A V2-plus-earnings-only run would
+  settle it; it was not pre-registered and has not been run.
 
 ## 5. Against the baselines
 
@@ -197,17 +204,17 @@ Paired against `naive-vol60`:
 | xgboost V3 (run 15) | 295 | 332.9 s |
 
 The extra time probably comes from the larger input (three snapshots, 32
-features); it was not profiled. The inner
-check took 7 s.
+features); it was not profiled. The inner check took 7 s.
 
 ## 8. What this means
 
-- **Scheduled events are where the information is.** Two point-in-time
-  earnings features did more than everything else added since V1. The
-  analysis in `IMPROVEMENT_RESEARCH.md` §3.1 fits this: the 60-session `σ_t`
-  has usually dropped the last earnings move just before the next release
-  (in 81 of 95 cases at h1 from 2022). V3 helps the model widen its
-  intervals there.
+- **Scheduled events are the likely source of the information.** The gain
+  sits in release windows, and two point-in-time earnings features carry
+  the largest share of the trees' gain; an earnings-only run would confirm
+  it (§4). The analysis in `IMPROVEMENT_RESEARCH.md` §3.1 fits this: the
+  60-session `σ_t` has usually dropped the last earnings move just before
+  the next release (in 81 of 95 cases at h1 from 2022). V3 helps the model
+  widen its intervals there.
 - **The gain is still only in the distribution, and only at h1–h16.** The
   median is level with naive, and at h20 nothing beats `naive-vol60`.
 - **Next:** the earnings-jump and better-volatility baselines (§3.1–3.2),
