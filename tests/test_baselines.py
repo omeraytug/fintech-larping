@@ -31,6 +31,10 @@ def test_registry() -> None:
         "kronos-base",
         "kronos-base-ft",
         "xgboost",
+        "cc60-earn",
+        "gk60-earn",
+        "har-earn",
+        "gjrt-earn",
     }
 
 

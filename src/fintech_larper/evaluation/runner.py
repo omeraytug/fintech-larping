@@ -500,6 +500,11 @@ def run_backtest(
                         f"seconds/{ticker}": seconds,
                     }
                     | (
+                        {f"failed_fits/{ticker}": len(model.failed_fits)}
+                        if hasattr(model, "failed_fits")
+                        else {}
+                    )
+                    | (
                         {f"nonpositive_samples/{ticker}": stats.nonpositive_samples}
                         if model.output == "samples"
                         else {}
