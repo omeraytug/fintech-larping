@@ -7,8 +7,15 @@ from fintech_larper.models.baselines import (
     NaiveForecaster,
     VolScaledNaiveForecaster,
 )
+from fintech_larper.models.combination import Combo3
 from fintech_larper.models.kronos import KronosForecaster
 from fintech_larper.models.kronos_ft import KronosFineTunedForecaster
+from fintech_larper.models.recalibration import (
+    Combo3ACI,
+    NaiveVol60ACI,
+    TimesFM3ACI,
+    XGBoostACI,
+)
 from fintech_larper.models.timesfm import TimesFM3Forecaster
 from fintech_larper.models.vol_baselines import (
     CloseVolEarningsForecaster,
@@ -33,6 +40,12 @@ MODELS: dict[str, type[Forecaster]] = {
         GarmanKlassEarningsForecaster,
         HarEarningsForecaster,
         GjrGarchEarningsForecaster,
+        # Built from stored forecasts (docs/COMBINATION_SPEC.md).
+        Combo3,
+        XGBoostACI,
+        NaiveVol60ACI,
+        TimesFM3ACI,
+        Combo3ACI,
     )
 }
 

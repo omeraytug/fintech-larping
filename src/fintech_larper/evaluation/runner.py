@@ -6,6 +6,7 @@ already stored, writes per ticker so progress survives interruptions, and
 records the run in `backtest_runs`.
 """
 
+import hashlib
 import logging
 import platform
 import re
@@ -381,6 +382,98 @@ def stock_frame(bars: pd.DataFrame, ticker: str, input_version: str) -> pd.DataF
     return one.set_index("session_date")[columns].sort_index()
 
 
+def source_runs(
+    engine: Engine, model: str, model_version: str, input_version: str
+) -> list[dict[str, Any]]:
+    """Every backtest run that wrote forecasts for this model, oldest first.
+    An interrupted and resumed backtest spreads its forecasts over several
+    runs, a failed one included."""
+    query = (
+        select(
+            backtest_runs.c.id,
+            backtest_runs.c.status,
+            backtest_runs.c.git_sha,
+            backtest_runs.c.snapshot_sha256,
+            backtest_runs.c.forecasts_written,
+        )
+        .where(
+            backtest_runs.c.model == model,
+            backtest_runs.c.model_version == model_version,
+            backtest_runs.c.input_version == input_version,
+            backtest_runs.c.forecasts_written > 0,
+        )
+        .order_by(backtest_runs.c.id)
+    )
+    with engine.connect() as conn:
+        return [dict(row) for row in conn.execute(query).mappings()]
+
+
+def forecasts_sha256(fc: pd.DataFrame) -> str:
+    """sha256 of stored forecasts as `report.load_forecasts` returns them,
+    independent of row order: the exact input a derived model read."""
+    keys = ["model", "ticker", "origin_date", "horizon"]
+    canonical = fc.sort_values(keys).reset_index(drop=True)
+    canonical = canonical[sorted(canonical.columns)]
+    payload = canonical.to_csv(index=False, date_format="%Y-%m-%d").encode()
+    return hashlib.sha256(payload).hexdigest()
+
+
+def source_provenance(
+    model: Forecaster,
+    runs: Mapping[str, list[dict[str, Any]]],
+    stored: pd.DataFrame,
+    snapshot_sha256: str,
+) -> dict[str, Any]:
+    """The run record's `sources` entry: for each source model, its version,
+    the backtest runs behind its stored forecasts, how many were read and
+    their hash. Refuses sources without runs or run on another snapshot."""
+    provenance = {}
+    for source in model.sources:
+        found = runs.get(source.name) or []
+        if not found:
+            raise ValueError(
+                f"{model.name} reads {source.name}, which has no backtest run: "
+                f"run `fintech-larper backtest {source.name}` first"
+            )
+        other = {r["snapshot_sha256"] for r in found} - {snapshot_sha256}
+        if other:
+            raise ValueError(
+                f"{source.name} was run on snapshot {sorted(other)}, not "
+                f"{snapshot_sha256}"
+            )
+        rows = stored[stored["model"] == source.name]
+        provenance[source.name] = {
+            "model_version": source.version,
+            "backtest_runs": [
+                {k: r[k] for k in ("id", "status", "git_sha", "forecasts_written")}
+                for r in found
+            ],
+            "forecasts_read": len(rows),
+            "forecasts_sha256": forecasts_sha256(rows),
+        }
+    return provenance
+
+
+def load_sources(
+    engine: Engine,
+    model: Forecaster,
+    input_version: str,
+    tickers: Sequence[str],
+    snapshot_sha256: str,
+) -> tuple[pd.DataFrame, dict[str, Any]]:
+    """The stored forecasts of `model.sources` for `tickers`, and their
+    provenance for the run record (`source_provenance`)."""
+    from fintech_larper.evaluation.report import load_forecasts
+
+    versions = {s.name: s.version for s in model.sources}
+    stored = load_forecasts(engine, versions, input_version, tickers)
+    runs = {
+        name: source_runs(engine, name, version, input_version)
+        for name, version in versions.items()
+    }
+    return stored, source_provenance(model, runs, stored, snapshot_sha256)
+
+
 def run_backtest(
     engine: Engine,
     model_cls: type[Forecaster],
@@ -405,17 +498,29 @@ def run_backtest(
     `bars` must hold every column of `input_version` (V3: see
     `data.inputs.load_inputs`). `input_snapshots` ({dataset: sha256}) records
     the other snapshots behind those columns in the run's config.
+
+    A model with `sources` (built from stored forecasts) gets each stock's
+    stored source forecasts before its first origin; the run's config
+    records the source runs and a hash of what was read (`load_sources`).
     """
     if input_version not in INPUT_COLUMNS:
         raise ValueError(f"Unknown input version {input_version!r}")
 
     probe = model_cls()
+    # A model built from stored forecasts: load them before the run is
+    # recorded, so a missing or mismatched source fails without a run row.
+    stored, provenance = (
+        load_sources(engine, probe, input_version, tickers, snapshot_sha256)
+        if probe.sources
+        else (None, None)
+    )
     record = {
         "model": probe.name,
         "model_version": probe.version,
         "input_version": input_version,
         "config": run_config(probe)
-        | ({"input_snapshots": dict(input_snapshots)} if input_snapshots else {}),
+        | ({"input_snapshots": dict(input_snapshots)} if input_snapshots else {})
+        | ({"sources": provenance} if provenance else {}),
         "tickers": list(tickers),
         "snapshot_sha256": snapshot_sha256,
         "git_sha": current_git_sha(),
@@ -439,6 +544,8 @@ def run_backtest(
             frame = frames[ticker]
             origins = forecast_origins(frame.index, train_end, eval_end)
             model = model_cls()  # fresh state per stock
+            if stored is not None:
+                model.use_stored(stored[stored["ticker"] == ticker])
             skip = stored_origins(engine, model, input_version, ticker)
             log.info(
                 "%s %s %s: %d origins (%d already stored)",

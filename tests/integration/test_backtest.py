@@ -1,5 +1,6 @@
 from datetime import date
 
+import numpy as np
 import pandas as pd
 import pytest
 from sqlalchemy import Engine, func, select
@@ -10,7 +11,12 @@ from fintech_larper.data.inputs import add_v3_columns
 from fintech_larper.data.schema import backtest_runs, forecasts
 from fintech_larper.evaluation.report import load_forecasts
 from fintech_larper.evaluation.runner import latest_backtest, run_backtest
-from fintech_larper.models.baselines import ArimaForecaster, NaiveForecaster
+from fintech_larper.models.baselines import (
+    ArimaForecaster,
+    DriftForecaster,
+    NaiveForecaster,
+)
+from fintech_larper.models.combination import QuantileAverage
 from fintech_larper.models.kronos import KronosForecaster
 from fintech_larper.models.timesfm import DECILES, TimesFM3Forecaster
 from tests.factories import (
@@ -355,3 +361,49 @@ def test_pooled_model_trains_once_per_refit_for_all_tickers(
 
     again = run_backtest(engine, FakeKronosFT, bars, *args, samples_dir=tmp_path)
     assert again.forecasts_written == 0 and len(trainer.trained) == 1
+
+
+class BaselineCombo(QuantileAverage):
+    name = "test-combo"
+    sources = (NaiveForecaster, DriftForecaster)
+
+
+def test_derived_model_reads_stored_forecasts_and_records_its_sources(
+    engine: Engine, bars
+) -> None:
+    naive = backtest(engine, bars)
+    drift = backtest(engine, bars, DriftForecaster)
+    result = backtest(engine, bars, BaselineCombo)
+    assert result.forecasts_written == naive.forecasts_written
+
+    with engine.connect() as conn:
+        run = conn.execute(
+            select(backtest_runs).where(backtest_runs.c.id == result.run_id)
+        ).one()
+    sources = run.config["sources"]
+    assert [r["id"] for r in sources["naive"]["backtest_runs"]] == [naive.run_id]
+    assert [r["id"] for r in sources["drift"]["backtest_runs"]] == [drift.run_id]
+    assert sources["naive"]["forecasts_read"] == naive.forecasts_written
+    assert len(sources["drift"]["forecasts_sha256"]) == 64
+
+    versions = {"naive": "1", "drift": "1", "test-combo": "1"}
+    fc = load_forecasts(engine, versions, "V1", TICKERS)
+    wide = fc.pivot_table(
+        index=["ticker", "origin_date", "horizon"], columns="model", values="q0.9"
+    )
+    expected = np.sqrt(wide["naive"] * wide["drift"])
+    np.testing.assert_allclose(wide["test-combo"], expected, rtol=1e-12)
+
+    # Resumed: nothing is rewritten.
+    assert backtest(engine, bars, BaselineCombo).forecasts_written == 0
+
+
+def test_derived_model_without_stored_sources_fails_before_recording(
+    engine: Engine, bars
+) -> None:
+    backtest(engine, bars)  # naive only
+    with pytest.raises(ValueError, match="no stored V1 forecasts"):
+        backtest(engine, bars, BaselineCombo)
+    with engine.connect() as conn:
+        models = conn.execute(select(backtest_runs.c.model)).scalars().all()
+    assert models == ["naive"]
