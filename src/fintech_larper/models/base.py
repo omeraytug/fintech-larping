@@ -43,6 +43,11 @@ class Forecaster(ABC):
     # fine-tuned foundation model). At each refit date the runner calls
     # `fit_pooled` instead of `fit`, with every stock's rows up to that date.
     pooled: ClassVar[bool] = False
+    # Models built from other models' stored forecasts (COMBINATION_SPEC.md):
+    # before the first origin of a stock, the runner loads the sources'
+    # stored forecasts for that stock (same input version) and passes them
+    # to `use_stored`. The run record names the source backtest runs.
+    sources: ClassVar[tuple[type["Forecaster"], ...]] = ()
 
     def config(self) -> dict[str, Any]:
         """Hyperparameters and settings, recorded with every run."""
@@ -55,6 +60,12 @@ class Forecaster(ABC):
         """Train one model on `histories` ({ticker: rows up to the refit
         date}). Only for `pooled` models."""
         raise NotImplementedError(f"{self.name} is not a pooled model")
+
+    def use_stored(self, forecasts: pd.DataFrame) -> None:
+        """Receive one stock's stored forecasts of every model in `sources`
+        (the layout of `report.load_forecasts`). Only for models with
+        `sources`."""
+        raise NotImplementedError(f"{self.name} reads no stored forecasts")
 
     def artifacts(self) -> list[Path]:
         """Files the fits produced (e.g. training logs), logged with the run."""
