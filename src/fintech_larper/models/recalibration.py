@@ -50,11 +50,11 @@ from scipy.special import ndtr, ndtri
 
 from fintech_larper.config import MEDIAN_INDEX, QUANTILES
 from fintech_larper.models.base import Forecaster
-from fintech_larper.models.baselines import VolScaledNaiveForecaster
 from fintech_larper.models.combination import Combo3
 from fintech_larper.models.quantiles import MAPPING_RULE
 from fintech_larper.models.stored import StoredForecasts, origin_of
 from fintech_larper.models.timesfm import TimesFM3Forecaster
+from fintech_larper.models.vol_baselines import CloseVolEarningsForecaster
 from fintech_larper.models.xgb import XGBoostForecaster
 
 # Gibbs & Candès (2021), §2.1: the step size of the models here (plain ACI).
@@ -280,9 +280,9 @@ class XGBoostACI(OnlineRecalibration):
     source = XGBoostForecaster
 
 
-class NaiveVol60ACI(OnlineRecalibration):
-    name = "naive-vol60-aci"
-    source = VolScaledNaiveForecaster
+class CloseVolEarningsACI(OnlineRecalibration):
+    name = "cc60-earn-aci"
+    source = CloseVolEarningsForecaster
 
 
 class TimesFM3ACI(OnlineRecalibration):

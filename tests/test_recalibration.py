@@ -25,6 +25,7 @@ from fintech_larper.models.recalibration import (
 )
 from fintech_larper.models.stored import StoredForecasts
 from fintech_larper.models.timesfm import TimesFM3Forecaster
+from fintech_larper.models.vol_baselines import CloseVolEarningsForecaster
 from fintech_larper.models.xgb import XGBoostForecaster
 from tests.derived_helpers import (
     frame,
@@ -192,7 +193,7 @@ def test_reported_levels_keep_the_median_and_the_sides() -> None:
 def test_registered_models_and_their_sources() -> None:
     expected = {
         "xgboost-aci": XGBoostForecaster,
-        "naive-vol60-aci": VolScaledNaiveForecaster,
+        "cc60-earn-aci": CloseVolEarningsForecaster,
         "timesfm3-aci": TimesFM3Forecaster,
         "combo-3-aci": Combo3,
     }

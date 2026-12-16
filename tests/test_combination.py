@@ -42,7 +42,7 @@ def stored(history) -> pd.DataFrame:
 
 
 def test_combo3_members_and_weights_are_the_pre_registered_ones() -> None:
-    assert [s.name for s in Combo3.sources] == ["xgboost", "timesfm3", "naive-vol60"]
+    assert [s.name for s in Combo3.sources] == ["xgboost", "timesfm3", "cc60-earn"]
     config = Combo3().config()
     assert config["weights"] == pytest.approx([1 / 3] * 3)
     assert MODELS["combo-3"] is Combo3
