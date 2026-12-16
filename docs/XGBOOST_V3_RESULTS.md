@@ -73,7 +73,7 @@ Paired on the same origins (`report --baseline xgboost
 | relative MAE | 0.998 [0.996, 1.000] | 0.998 [0.995, 1.001] | 0.999 [0.992, 1.007] | 0.998 [0.993, 1.004] |
 
 - **Over all origins, V3's CRPS is 0.8% lower**, ten times V2's gain over
-  V1. It is significant at every horizon from h1 to h16 and largest at
+  V1 (0.08%, `XGBOOST_V2_RESULTS.md` §2). It is significant at every horizon from h1 to h16 and largest at
   h4–h7 (1.4%).
 - **In the clean period it holds at h5 only** (1.2%). Over all horizons the
   interval just includes 1.
@@ -177,10 +177,13 @@ Paired against `naive-vol60`:
 - **Baselines under V3:** naive and `naive-vol60` read the close only. Their
   V3 relative CRPS against naive equals their V1 values in
   `NAIVE_VOL60_RESULTS.md` to every digit shown.
-- **Training rows:** the spec has every V2 training row be a V3 row. The
-  inner check uses the same rows for both feature sets (1,051 training and
-  361 validation rows per stock), and both backtests write 117,300 forecasts
-  from 295 fits. The backtest rows were not compared refit by refit.
+- **Same training rows as V2:** for every stock and all 20 horizons, the
+  examples with complete features and a known target are identical under V2
+  and V3: the same sessions, the same scaled targets (checked on the full
+  history). Each refit keeps the examples up to its date by the same rule
+  for both, so every refit trains on the same rows. The inner check also
+  uses the same rows for both feature sets (1,051 training and 361
+  validation rows per stock).
 
 ## 7. Cost
 
@@ -201,7 +204,7 @@ check took 7 s.
   has usually dropped the last earnings move just before the next release
   (in 81 of 95 cases at h1 from 2022). V3 helps the model widen its
   intervals there.
-- **The gain is still only in the distribution, and only at h1–h15.** The
+- **The gain is still only in the distribution, and only at h1–h16.** The
   median is level with naive, and at h20 nothing beats `naive-vol60`.
 - **Next:** the earnings-jump and better-volatility baselines (§3.1–3.2),
   which test the same effect without a trained model and could also fix the
