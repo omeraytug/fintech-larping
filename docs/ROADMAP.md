@@ -126,7 +126,7 @@ metric decisions are final and metric changes never require re-running models.
 - [x] Volatility baselines spec (`VOL_BASELINES_SPEC.md`): four earnings-jump baselines, no trained trees, median at the last close (committed before their runs)
 - [x] Volatility baselines inner check, backtest (runs 16–19) and results: `VOL_BASELINES_RESULTS.md` (`cc60-earn` beats `naive-vol60` by 2.8% CRPS over all horizons and XGBoost V3 by 1.8%; 19% at h1 in release windows; GK, HAR and GARCH add nothing over it)
 - [x] Combination and recalibration spec (`COMBINATION_SPEC.md`) and code: `combo-3` quantile average, ACI recalibration (committed before any derived forecast)
-- [ ] TimesFM-3 under V3 (check it equals V1), combination and recalibration backtests, results
+- [x] TimesFM-3 under V3 (run 20, identical to V1's run 4), combination and recalibration backtests (runs 21–25) and results: `COMBINATION_RESULTS.md` (`combo-3` beats XGBoost V3 and TimesFM-3 but not `cc60-earn`, 1.007 over all horizons: it dilutes the earnings jump; ACI fixes coverage but changes CRPS by at most 0.5%)
 - [ ] V1 results write-up
 
 ## Later
