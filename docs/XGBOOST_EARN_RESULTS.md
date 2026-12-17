@@ -214,17 +214,20 @@ milliseconds per stock; fewer rows make each fit slightly cheaper.
 
 - **The earnings treatment fixes XGBoost's weakness and costs it nothing
   around releases.** `xgboost-earn` beats XGBoost V3 by 17% at h1 in
-  release windows and by 1.4% over h1–20. It is the first trained model
-  that is not significantly worse than `cc60-earn` at any horizon, in
-  either window.
+  release windows and by 1.4% over h1–20. Pooled over the stocks, it is
+  the first trained model that is not significantly worse than
+  `cc60-earn` at any horizon, in either window (JJSF alone is, over
+  h1–20).
 - **What the trees add on top of `cc60-earn` is an h1 gain of about 1%.**
   Beyond h1 they add nothing measurable, and at h20 they lean slightly
   worse. XGBoost V3 and `combo-3` showed the same: the trees' skill is
   short-horizon. Over h1–20, `cc60-earn` (0.966 against naive) stays the
   bar, ahead of `xgboost-earn` (0.970).
-- **The h1 gain is modest evidence.** It holds in both periods, in both
-  windows and for every stock, but it is about 1%, and the intervals are
-  not adjusted for the comparisons made. The model was also designed
+- **The h1 gain is modest evidence.** It is below 1 in both periods and
+  for every stock, and significant outside release windows in both
+  periods; in release windows from 2024-07-01 it is not (0.976 [0.944,
+  1.004]). It is about 1%, and the intervals are not adjusted for the
+  comparisons made. The model was also designed
   after seeing `cc60-earn`'s and `combo-3`'s results (spec caveat).
 - **The lost rows may hide part of the skill.** On the inner split they
   cost about 2% over h1–20. A version that keeps them would need its own
