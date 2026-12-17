@@ -32,7 +32,7 @@ from dataclasses import asdict, dataclass
 from datetime import date
 from pathlib import Path
 from statistics import NormalDist
-from typing import Any
+from typing import Any, ClassVar
 
 import numpy as np
 import pandas as pd
@@ -331,6 +331,9 @@ class Rows:
     ticker: np.ndarray
     origin: pd.DatetimeIndex
     features: tuple[str, ...] = FEATURES
+    # Rows with a known target left out by a model's own row rule, per stock
+    # (None: the model has no such rule).
+    dropped: Mapping[str, int] | None = None
 
     def __len__(self) -> int:
         return len(self.y)
@@ -420,6 +423,7 @@ class XGBoostForecaster(Forecaster):
     version = "1"
     refit_every = REFIT_EVERY
     pooled = True
+    feature_groups: ClassVar[Mapping[str, tuple[str, ...]]] = FEATURE_GROUPS
 
     def __init__(
         self,
@@ -465,6 +469,20 @@ class XGBoostForecaster(Forecaster):
     def fit(self, history: pd.DataFrame) -> None:
         raise TypeError(f"{self.name} is pooled: the runner calls fit_pooled")
 
+    def features(self, histories: Mapping[str, pd.DataFrame]) -> tuple[str, ...]:
+        """The features of a fit on `histories`, in booster order."""
+        return _shared_features(histories)
+
+    def row_source(
+        self, histories: Mapping[str, pd.DataFrame]
+    ) -> Callable[[int], Rows]:
+        """The training rows of each horizon for a fit on `histories`."""
+        return functools.partial(pooled_rows, histories)
+
+    def cache_spec(self) -> dict[str, Any]:
+        """What a subclass adds to the cache key (nothing here)."""
+        return {}
+
     def cache_entry(self, histories: Mapping[str, pd.DataFrame]) -> tuple[Path, str]:
         """The cache directory of a fit on `histories` and its key: a hash of
         everything the fit depends on."""
@@ -479,13 +497,14 @@ class XGBoostForecaster(Forecaster):
             {
                 "data": data_hash(histories),
                 "settings": settings.as_dict(),
-                "features": list(_shared_features(histories)),
+                "features": list(self.features(histories)),
                 "scale_window": SCALE_WINDOW,
                 "levels": list(QUANTILES),
                 "horizons": MAX_HORIZON,
                 "xgboost": xgboost_version(),
                 "model": [self.name, self.version],
             }
+            | self.cache_spec()
         )
         directory = (
             self._models_dir
@@ -519,15 +538,19 @@ class XGBoostForecaster(Forecaster):
         t0 = time.perf_counter()
         files: dict[str, str] = {}
         rows_per_horizon: dict[str, dict[str, int]] = {}
+        dropped_per_horizon: dict[str, dict[str, int]] = {}
         directory.mkdir(parents=True, exist_ok=True)
+        source = self.row_source(histories)
         for h, name in enumerate(BOOSTER_FILES, start=1):
             # Only rows whose target t+h is in the histories, which the
             # runner cut at the refit date.
-            rows = pooled_rows(histories, h)
+            rows = source(h)
             booster = train_booster(rows, settings)
             booster.save_model(directory / name)
             files[name] = file_sha256(directory / name)
             rows_per_horizon[str(h)] = rows.counts()
+            if rows.dropped is not None:
+                dropped_per_horizon[str(h)] = dict(rows.dropped)
         seconds = time.perf_counter() - t0
         record = {
             "model": self.name,
@@ -535,10 +558,11 @@ class XGBoostForecaster(Forecaster):
             "refit_date": refit.date().isoformat(),
             "key": key,
             "data_sha256": data_hash(histories),
-            "features": list(_shared_features(histories)),
+            "features": list(self.features(histories)),
             "settings": settings.as_dict(),
             "xgboost": xgboost_version(),
             "rows": rows_per_horizon,
+            **({"rows_dropped": dropped_per_horizon} if dropped_per_horizon else {}),
             "files": files,
             "train_seconds": seconds,
         }
@@ -567,12 +591,13 @@ class XGBoostForecaster(Forecaster):
         return True
 
     def group_gain(self) -> dict[str, float]:
-        """The total gain of each feature group (FEATURE_GROUPS) over the
+        """The total gain of each feature group (`feature_groups`) over the
         loaded boosters of all 20 horizons (V3 spec §4)."""
         if not self._boosters:
             raise RuntimeError(f"{self.name}: no boosters loaded")
-        group_of = {f: g for g, names in FEATURE_GROUPS.items() for f in names}
-        totals = dict.fromkeys(FEATURE_GROUPS, 0.0)
+        groups = self.feature_groups
+        group_of = {f: g for g, names in groups.items() for f in names}
+        totals = dict.fromkeys(groups, 0.0)
         for booster in self._boosters:
             for name, gain in booster.get_score(importance_type="total_gain").items():
                 totals[group_of[name]] += gain

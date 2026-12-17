@@ -7,6 +7,7 @@
 	report-v3 report-v3-vs-v2 report-v3-vs-v1 \
 	vol-baselines-inner-check backtest-vol-baselines report-vol-baselines \
 	backtest-timesfm-v3 backtest-combo backtest-aci report-combo \
+	xgboost-earn-inner-check backtest-xgboost-earn xgboost-gain-earn report-xgboost-earn \
 	notebooks-strip notebooks-run
 
 # Unit tests: no database, MLflow server, torch or checkpoint needed.
@@ -277,6 +278,36 @@ report-combo:
 		uv run fintech-larper report combo-3 xgboost-aci --baseline xgboost $(COMBO_OUT) $$from || exit 1; \
 		uv run fintech-larper report combo-3 timesfm3-aci --baseline timesfm3 $(COMBO_OUT) $$from || exit 1; \
 		uv run fintech-larper report combo-3-aci --baseline combo-3 $(COMBO_OUT) $$from || exit 1; \
+	done
+
+# --- XGBoost with the earnings treatment (docs/XGBOOST_EARN_SPEC.md) --------
+# Runs under V3. The reports need cc60-earn (run 16), XGBoost V3 (run 15),
+# combo-3 (run 21) and naive-vol60 stored under V3.
+
+# Reported only (spec §3.6): one fit on targets up to 2020-06-30, scored in
+# price space against cc60-earn. Every snapshot is cut at 2021-12-31 on read.
+xgboost-earn-inner-check:
+	uv run fintech-larper xgboost-earn-inner-check
+
+# Boosters are cached per refit under data/models/xgboost-earn-v1/.
+backtest-xgboost-earn:
+	uv run fintech-larper backtest xgboost-earn --input-version V3
+
+# Feature-group share of gain, with earn_w and earn_size as a fifth group (spec §5).
+xgboost-gain-earn:
+	uv run fintech-larper xgboost-gain --model xgboost-earn --input-version V3
+
+EARN_OUT := --out-dir data/reports/xgboost-earn --input-version V3
+
+# Spec §5: primary against cc60-earn and secondary against XGBoost V3, both
+# with the earnings-window split; against naive; descriptive against combo-3.
+# All origins, then origins from 2024-07-01.
+report-xgboost-earn:
+	for from in "" "--origins-from 2024-07-01"; do \
+		uv run fintech-larper report xgboost-earn --baseline cc60-earn --earnings-windows $(EARN_OUT) $$from || exit 1; \
+		uv run fintech-larper report xgboost-earn --baseline xgboost --earnings-windows $(EARN_OUT) $$from || exit 1; \
+		uv run fintech-larper report naive-vol60 cc60-earn xgboost xgboost-earn $(EARN_OUT) $$from || exit 1; \
+		uv run fintech-larper report xgboost-earn --baseline combo-3 --earnings-windows $(EARN_OUT) $$from || exit 1; \
 	done
 
 # --- Notebooks --------------------------------------------------------------
