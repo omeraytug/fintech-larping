@@ -27,8 +27,8 @@ two models beat it at short horizons, and most of that is volatility scaling.**
   it (all origins), and nothing at h20.
 - **Fine-tuning fixes Kronos's two defects but does not make it competitive**
   (CRPS 1.479 zero-shot, 1.037 fine-tuned, over h1–20).
-- **XGBoost is the only model with calibrated 95% tails**, at about 1/60 of
-  Kronos fine-tuned's run time.
+- **XGBoost is the only model whose 95% tails are not too thin**, at about
+  1/60 of Kronos fine-tuned's run time.
 
 **How to reproduce:**
 
@@ -162,10 +162,10 @@ a run.
 | 9 | **How much of a CRPS edge is volatility scaling alone?** `naive-vol60` was added to measure it (spec §3). | **Most of it** | Over h1–20, `naive-vol60` 0.993, XGBoost 0.992 (all origins). XGBoost against `naive-vol60`: 0.999 [0.988, 1.010] over h1–20, 0.982 \* at h1, 0.992 \* at h5. TimesFM-3's h1 edge over it is 0.995 [0.986, 1.004] over all origins and 0.982 \* in the clean period (`NAIVE_VOL60_RESULTS.md` §2). |
 | 10 | **Does pretraining overlap flatter a model?** (spec §7) | **Kronos-ft only, possibly** | Table in §3.3. Kronos-ft is better than naive before the cutoff and not after. The other docs find no memorization signal in the other models. |
 | 11 | **Pull toward the 40-session mean** (spec §5.4, a diagnostic that ranks nothing). | **Zero-shot Kronos: large. Fixed by fine-tuning.** | Table in §3.2. |
-| 12 | **How good is each model's own uncertainty?** (spec §4: native intervals evaluated as-is.) | **Answered** | Only XGBoost's 95% interval covers 95% (table in §3.4). The Gaussian baselines are too wide in the centre, TimesFM-3's tails are too thin, both Kronos models are too narrow. |
+| 12 | **How good is each model's own uncertainty?** (spec §4: native intervals evaluated as-is.) | **Answered** | Only XGBoost's 95% tails are not too thin, 0.019 and 0.023 against 0.025 each; naive's 95% coverage, 0.943, is as close to nominal as XGBoost's 0.957 (table in §3.4). The Gaussian baselines are too wide in the centre, TimesFM-3's tails are too thin, both Kronos models are too narrow. |
 | 13 | **Is any edge regime-independent?** (spec §5.3, by period) | **Not supported** | 2023 is the best CRPS year for all seven models (§5). No model beats naive in every year. |
 | 14 | **A model that wins big is suspect until leakage is ruled out** (`BASELINE_RESULTS.md` §1). | **No big wins; each result checked** | The lowest CRPS ratio is XGBoost's at h1 (0.973), and no MAE interval is below 1. Leakage checks are in each model's doc (§4). |
-| 15 | **Cost is part of the comparison** (spec §6). | **Answered** | §6. XGBoost has the best CRPS at 20× naive's time; Kronos models cost about 1,260× or more. |
+| 15 | **Cost is part of the comparison** (spec §6). | **Answered** | §6. XGBoost has the best CRPS at 20× naive's time; Kronos models cost about 1,250× or more. |
 
 ## 3. Evidence behind the verdicts
 
@@ -285,8 +285,8 @@ Coverage over h1–20, all origins, mean of the five stocks (nominal 0.50 /
   before the cutoff.
 - **XGBoost** (`XGBOOST_RESULTS.md`). Depth 2, 100 rounds: the inner
   validation chose the grid's simplest corner and every extra unit of
-  capacity scored worse. Best V1 CRPS, the only calibrated 95% tails, a
-  median that drifts up and loses on JJSF.
+  capacity scored worse. Best V1 CRPS, the only 95% tails that are not too
+  thin, a median that drifts up and loses on JJSF.
 
 ## 5. By period and by stock
 
@@ -345,11 +345,11 @@ One complete backtest of 117,300 forecasts on the canonical machine:
 | naive | 5 | 12.5 s | 1× |
 | drift | 5 | 12.4 s | 1× |
 | arima | 295 | 99.2 s | 8× |
-| naive-vol60 | 5 | 11.4 s | |
+| naive-vol60 | 5 | 11.4 s | 0.9× |
 | xgboost | 295 | 250.6 s | 20× |
 | timesfm3 | 5 (weights loaded) | 816.6 s | 65× |
-| kronos-base | 5 (weights loaded) | 18,627.2 s recorded; about 15,760 s without a shared-GPU period | ≈ 1,500× recorded, ≈ 1,270× without |
-| kronos-base-ft | 25 (5 trainings) | 15,669.9 s | ≈ 1,260× |
+| kronos-base | 5 (weights loaded) | 18,627.2 s recorded; about 15,760 s without a shared-GPU period | ≈ 1,500× recorded, ≈ 1,260× without |
+| kronos-base-ft | 25 (5 trainings) | 15,669.9 s | ≈ 1,250× |
 
 Kronos's cost is the sampling: 200 paths, 20 sequential steps and no KV
 cache, per origin. Fine-tuning itself took about 55 s per refit
@@ -369,7 +369,7 @@ cache, per origin. Fine-tuning itself took about 55 s per refit
 - **The foundation models did not help on the median.** Zero-shot, TimesFM-3
   is level with naive or slightly worse on MAE and gains only at h1;
   Kronos-base is clearly worse. Fine-tuning repairs Kronos's defects at a
-  cost of about 1,260× naive's time.
+  cost of about 1,250× naive's time.
 - **A cheap model has the best CRPS of the V1 models.** XGBoost, at 20×
   naive's time, with a volatility-scaled target and scale-free features,
   scores 0.992 over h1–20, against TimesFM-3's 1.010 and Kronos-ft's 1.037.
