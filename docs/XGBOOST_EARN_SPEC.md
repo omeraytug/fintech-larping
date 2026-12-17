@@ -13,7 +13,8 @@ or run of the model. Later changes go in the changelog at the bottom, with
 the reason.
 
 **Status: decided.** The user confirmed the recommended option for each
-decision in §8 on 2026-12-17. Nothing has been coded, trained or run. The counts in this file come from data up to
+decision in §8 on 2026-12-17. Coded in `models/xgb_earn.py`; nothing has
+been run on 2022+ data. The counts in this file come from data up to
 2021-12-31 only (§9).
 
 **Caveat: the idea was chosen after seeing 2022+ results.**
@@ -226,7 +227,12 @@ of the code and of the row loss.
 - The period is 18 months of falling volatility after COVID, with about 30
   releases. It favours models that revert to the long-run level
   (`VOL_BASELINES_RESULTS.md` §1). Read it as a hint.
-- Command (to be added with the code): `make xgboost-earn-inner-check`.
+- **Also reported:** each XGBoost model's training rows, and how the h1
+  trees of `xgboost-earn` treat the rows with `w_{t,1} > 0`: the leaves
+  they reach per tree, their share of those leaves' rows, and every
+  leaf's cover per training row (§3.2's row-count argument, §9's
+  unverified hessian). Descriptive only.
+- Command: `make xgboost-earn-inner-check`.
 
 ## 4. Hypotheses, stated before any result
 
@@ -280,8 +286,8 @@ difference counts only if its interval excludes 1.
 - **Multiplicity:** two primary-level comparisons × 4 horizon columns ×
   2 windows. One interval that only just excludes 1 is weak evidence. The
   intervals are not adjusted; the results say so.
-- Commands (to be added with the code): `make backtest-xgboost-earn`, then
-  `make report-xgboost-earn`.
+- Commands: `make backtest-xgboost-earn`, then `make report-xgboost-earn`
+  (tables under `data/reports/xgboost-earn/`) and `make xgboost-gain-earn`.
 
 ## 6. Leakage review additions
 
@@ -374,3 +380,4 @@ Only project files and two local checks; no paper was read for this draft.
 |---|---|---|
 | 2026-12-16 | Initial draft, before any code or run: `xgboost-earn`, XGBoost V3 with the target scaled by `cc60-earn`'s `h`-session std and two jump features, training rows from 8 past events, the inner check, the paired comparisons against `cc60-earn` and XGBoost V3 with the earnings-window split, leakage additions, run record, open decisions D1–D8. | `VOL_BASELINES_RESULTS.md` §8 and `COMBINATION_RESULTS.md` §7: `cc60-earn` wins around releases, XGBoost adds something on ordinary days. Chosen after seeing those results, as the caveat states. |
 | 2026-12-17 | Decisions settled (§8), before any code: D1 C, the target scaled by `√V_{t,h}` plus the jump features; D2 two features, `earn_w` and `earn_size`; D3 the V3 features stay on `σ_t`; D4 rows with fewer than 8 events dropped; D5 the row-loss control in the inner check only; D6 V1's tree settings; D7 one inner fit on targets ≤ 2020-06-30, scored in price space; D8 `xgboost-earn` the only backtest model. | The draft's recommendations, confirmed by the user. |
+| 2026-12-17 | Code, before any run on 2022+ data: `models/xgb_earn.py`, the inner check and the `make` targets. The inner check also reports the h1 trees' leaf cover and the leaves that rows with `w_{t,1} > 0` reach (§3.6), descriptive only. | The row-count argument for D1 rests on a hessian §9 left unverified; the fit shows it directly. |
