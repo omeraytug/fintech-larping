@@ -1,5 +1,11 @@
 # Improvement research: where the models can still get better
 
+**Status (2026-12-16):** §3.1–3.2 have since been run, see
+[`VOL_BASELINES_RESULTS.md`](VOL_BASELINES_RESULTS.md); §3.3–3.4 have been
+run, see [`COMBINATION_RESULTS.md`](COMBINATION_RESULTS.md). The text below
+is as written on 2026-12-10, with five dated corrections marked
+"Correction (2026-12-16)".
+
 Research findings from 2026-12-10, after XGBoost V2 and before the XGBoost V3
 run. This is **not a spec**: nothing here has been run or pre-registered.
 
@@ -132,6 +138,12 @@ with no GPU. Pre-register the estimator list before the run.
 - Range estimators' efficiency: overview and table in
   [Financial Econometrics, §5.1 OHLC measures](https://bookdown.org/jarneric/financial_econometrics/5.1-ohlc-measures.html).
   Yang-Zhang handles drift and overnight gaps; Garman-Klass assumes neither.
+  > **Correction (2026-12-16):** plain Garman-Klass ignores the overnight
+  > gap, which is 16–43% of the close-to-close variance of these five stocks
+  > (normal sessions, 2016–2021). The project used the gap form (TTR
+  > `gk.yz`), rescaled to the close-to-close level, and dropped
+  > Yang-Zhang because it matched it on the inner check
+  > (`VOL_BASELINES_SPEC.md` §3.2.2, §6 D7, D8, D14).
 - A 2025 study on G7 stock markets found Yang-Zhang the *worst* forecaster
   there and Garman-Klass and Parkinson better. Earlier studies favoured
   Yang-Zhang. Treat the choice as empirical.
@@ -141,6 +153,13 @@ with no GPU. Pre-register the estimator list before the run.
 - Audrino & Chassot (2024), *HARd to Beat*: on 1,445 stocks, a properly
   fitted HAR (rolling windows) consistently beat machine-learning models
   using the same inputs. [arXiv:2406.08041](https://arxiv.org/abs/2406.08041)
+  > **Correction (2026-12-16):** the paper credits the gain to frequent
+  > refitting, not to rolling windows, which it does not show to beat
+  > expanding ones. In the project's inner check, refitting every origin
+  > instead of every 20 made no difference (1.0000 [0.9999, 1.0002]) and a
+  > rolling 1,000-session window scored worse than an expanding one (1.0044
+  > [1.0009, 1.0084]). `har-earn` therefore refits at every origin on an
+  > expanding window (`VOL_BASELINES_SPEC.md` §6 D9, §7).
 - Christensen, Siggaard & Veliyev (2023), *A machine learning approach to
   volatility forecasting*, Journal of Financial Econometrics: on 29 Dow
   stocks, ML beat HAR. Audrino & Chassot attribute such wins to weakly
@@ -172,6 +191,12 @@ the models' quantiles.
 and don't tune them on the backtest. Choose any learned weights on the inner
 split only.
 
+> **Correction (2026-12-16):** learned weights are not possible from the
+> stored data. No model has forecasts stored for the inner split
+> (2020-07-01 → 2021-12-31): every backtest starts at 2021-12-31. They would
+> need the members re-run on the inner period first, which is a separate
+> spec. `combo-3` uses equal weights (`COMBINATION_SPEC.md` §3.1).
+
 **Research:**
 - Lichtendahl, Grushka-Cockayne & Winkler (2013), *Is it better to average
   probabilities or quantiles?*, Management Science 59(7), 1594–1611:
@@ -196,6 +221,17 @@ nominal:
   outcome: `α ← α + γ(α_target − miss)`.
 - With overlapping multi-horizon windows, an outcome becomes known only `h`
   sessions after its origin. Update with that lag.
+
+> **Correction (2026-12-16):** two of these claims need changing.
+> - **The lag.** On synthetic data, one sequence per horizon updated `h`
+>   origins late hurt CRPS at h20: the levels overshoot, and 21–32% of h20
+>   forecasts had crossed levels. `h` interleaved chains per horizon, each
+>   with its outcomes known on time, were better in 9 of 9 scenarios (1.8%
+>   of CRPS over h1–20), and the project uses them (`COMBINATION_SPEC.md`
+>   §3.2).
+> - **XGBoost's narrow centre** (0.48 and 0.78) is an average over h1–20.
+>   At h1 its coverage is near nominal: 0.482 / 0.795 / 0.902 / 0.954 at the
+>   50 / 80 / 90 / 95% levels (`COMBINATION_RESULTS.md` §4).
 
 **Expectation.** Better coverage, but small CRPS gains. CRPS rewards
 sharpness as well as calibration. Gains here are worth adding, but they are
@@ -269,6 +305,11 @@ next session opens.
 Reviewed 2026-12-10 at commit `d8cea8b`
 (`https://github.com/51bodila/quant-trading-math`, local copy in
 `/Users/omeraytug/quant-trading-math`).
+
+> **Correction (2026-12-16):** that path is on the user's Mac. The repo is
+> not on the Linux machine the project now runs on (`/Users` does not exist
+> there, and a search of `/home`, `/opt`, `/srv`, `/mnt` and `/tmp` found no
+> copy).
 
 **What it is:**
 - a Python package, `qtmath`, with 50 textbook formulas in 10 levels:
