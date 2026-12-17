@@ -580,6 +580,134 @@ def cmd_vol_baselines_inner_check(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_xgboost_earn_inner_check(args: argparse.Namespace) -> int:
+    """The inner check of XGBOOST_EARN_SPEC.md §3.6: xgboost-earn, XGBoost
+    V3, XGBoost V3 on xgboost-earn's rows, cc60-earn and naive-vol60 on the
+    V1 inner split, each XGBoost model fit once on targets up to 2020-06-30
+    (D7), relative CRPS against cc60-earn in price space, split by earnings
+    window. Every snapshot is cut at 2021-12-31 on read. Reported only; it
+    selects nothing. Results go to `--out`, which must not exist."""
+    import json
+    import time
+
+    if args.out.exists():
+        print(
+            f"{args.out} already holds an inner check. Move it away to start over",
+            file=sys.stderr,
+        )
+        return 1
+
+    from fintech_larper.config import TRAIN_END
+    from fintech_larper.data.inputs import load_inputs_until
+    from fintech_larper.evaluation.inner import inner_check, inner_origins
+    from fintech_larper.evaluation.runner import _hardware, current_git_sha, stock_frame
+    from fintech_larper.evaluation.walk_forward import history_until
+    from fintech_larper.models import MODELS
+    from fintech_larper.models.xgb import RECORD, selected_settings, xgboost_version
+    from fintech_larper.models.xgb_earn import (
+        INNER_MODELS,
+        XGBoostEarnInner,
+        leaf_cover,
+    )
+
+    settings = selected_settings()
+    if settings is None:
+        print("no XGBoost tree settings recorded yet", file=sys.stderr)
+        return 1
+    bars, earnings, hashes = load_inputs_until(TRAIN_END)
+    frames = {t: stock_frame(bars, t, "V3") for t in SYMBOLS}
+    models = [*INNER_MODELS, MODELS["cc60-earn"], MODELS["naive-vol60"]]
+    t0 = time.perf_counter()
+    summary = inner_check(models, frames, "cc60-earn", earnings)
+    wall = time.perf_counter() - t0
+
+    # The one fit of each XGBoost model: its rows, and how the h1 trees
+    # treat the rows that may hold a release (spec §3.2's row-count argument).
+    fit_at = inner_origins(frames[SYMBOLS[0]].index)[0]
+    cut = {t: history_until(f, fit_at) for t, f in frames.items()}
+    training = {}
+    for cls in INNER_MODELS:
+        model = cls()
+        if not model.load_cached(cut):
+            raise RuntimeError(f"no cached inner fit of {cls.name}")
+        record = json.loads((model.cache_entry(cut)[0] / RECORD).read_text())
+        training[cls.name] = {
+            "fit_date": record["refit_date"],
+            "rows_h1": record["rows"]["1"],
+            "rows_h20": record["rows"]["20"],
+            **(
+                {"dropped_h1": record["rows_dropped"]["1"]}
+                if "rows_dropped" in record
+                else {}
+            ),
+        }
+    earn = XGBoostEarnInner()
+    earn.load_cached(cut)
+    rows = earn.row_source(cut)(1)
+    may_release = rows.x[:, rows.features.index("earn_w")] > 0
+    cover = leaf_cover(earn._boosters[0], rows, may_release)
+
+    saved = {
+        "data_until": str(TRAIN_END),
+        "file_sha256": hashes,
+        "git_sha": current_git_sha(),
+        "hardware": _hardware(),
+        "xgboost": xgboost_version(),
+        "settings": settings.as_dict(),
+        "wall_seconds": wall,
+        "training": training,
+        "leaf_cover_h1": cover,
+        **summary,
+    }
+    args.out.parent.mkdir(parents=True, exist_ok=True)
+    args.out.write_text(json.dumps(saved, indent=1))
+    for row in saved["relative_crps"]:
+        if row["model"] != "cc60-earn":
+            print(
+                f"{row['model']:<16} {row['horizon']:>6}: {row['estimate']:.3f} "
+                f"[{row['lo']:.3f}, {row['hi']:.3f}]"
+            )
+    for row in saved.get("relative_crps_by_window", []):
+        if row["model"] != "cc60-earn" and row["horizon"] in ("h1", "h1-20"):
+            print(
+                f"{row['model']:<16} {row['window']:<12} {row['horizon']:>6}: "
+                f"{row['estimate']:.3f} [{row['lo']:.3f}, {row['hi']:.3f}]"
+            )
+    print(
+        f"h1 leaf cover per row: median {cover['cover_per_row']['median']:.2f}; "
+        f"{cover['masked_rows']} rows may hold a release"
+    )
+    print(f"relative CRPS against cc60-earn; wrote {args.out}")
+
+    tracker = _tracker(args)
+    if tracker is not None:
+        run = tracker.start_run(
+            "V3-xgboost-earn-inner-check",
+            "xgboost-earn inner check",
+            tags={
+                "git_sha": saved["git_sha"] or "unknown",
+                "hardware": saved["hardware"],
+            },
+        )
+        tracker.log_params(
+            run,
+            {f"file_sha256_{k}": v for k, v in hashes.items()}
+            | {"until": str(TRAIN_END)}
+            | {f"setting_{k}": v for k, v in settings.as_dict().items()},
+        )
+        tracker.log_metrics(
+            run,
+            {
+                f"rel_crps_{r['horizon']}/{r['model']}": r["estimate"]
+                for r in saved["relative_crps"]
+            }
+            | {"wall_seconds": wall},
+        )
+        tracker.log_artifacts(run, [args.out])
+        tracker.end_run(run)
+    return 0
+
+
 def cmd_xgboost_gain(args: argparse.Namespace) -> int:
     """V3 spec §4's feature-group diagnostic: the share of XGBoost's total
     gain from the OHLC, volume, market and earnings features, at each refit
@@ -597,7 +725,7 @@ def cmd_xgboost_gain(args: argparse.Namespace) -> int:
         history_until,
         refit_dates,
     )
-    from fintech_larper.models.xgb import FEATURE_GROUPS, XGBoostForecaster
+    from fintech_larper.models import MODELS
 
     bars, hashes = load_inputs(args.input_version)
     frames = {t: stock_frame(bars, t, args.input_version) for t in SYMBOLS}
@@ -606,22 +734,23 @@ def cmd_xgboost_gain(args: argparse.Namespace) -> int:
     if any(not o.equals(first) for o in origins.values()):
         print("the stocks have different origins", file=sys.stderr)
         return 1
-    model = XGBoostForecaster()
+    model = MODELS[args.model]()
     gains = {}
     for refit in refit_dates(first, model.refit_every):
         cut = {t: history_until(f, refit) for t, f in frames.items()}
         if not model.load_cached(cut):
             print(
-                f"no cached {args.input_version} fit for {refit.date()}: run "
-                f"`fintech-larper backtest xgboost --input-version "
-                f"{args.input_version}` first",
+                f"no cached {args.input_version} fit of {args.model} for "
+                f"{refit.date()}: run `fintech-larper backtest {args.model} "
+                f"--input-version {args.input_version}` first",
                 file=sys.stderr,
             )
             return 1
         gains[refit.date().isoformat()] = model.group_gain()
-    table = pd.DataFrame.from_dict(gains, orient="index")[list(FEATURE_GROUPS)]
+    table = pd.DataFrame.from_dict(gains, orient="index")[list(model.feature_groups)]
     shares = table.div(table.sum(axis=1), axis=0)
     saved = {
+        "model": args.model,
         "input_version": args.input_version,
         "snapshots": hashes,
         "refits": len(shares),
@@ -631,7 +760,7 @@ def cmd_xgboost_gain(args: argparse.Namespace) -> int:
         "share_by_refit": shares.to_dict(orient="index"),
         "total_gain_by_refit": table.to_dict(orient="index"),
     }
-    out = args.out or Path(f"data/reports/{args.input_version}/xgboost-gain.json")
+    out = args.out or Path(f"data/reports/{args.input_version}/{args.model}-gain.json")
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(json.dumps(saved, indent=1))
     summary = pd.DataFrame(
@@ -792,13 +921,28 @@ def build_parser() -> argparse.ArgumentParser:
         "cached refits (V3 spec §4)",
     )
     p.add_argument("--input-version", default="V3", choices=sorted(INPUT_COLUMNS))
+    p.add_argument("--model", default="xgboost", choices=["xgboost", "xgboost-earn"])
     p.add_argument(
         "--out",
         type=Path,
         default=None,
-        help="default: data/reports/<input version>/xgboost-gain.json",
+        help="default: data/reports/<input version>/<model>-gain.json",
     )
     p.set_defaults(func=cmd_xgboost_gain)
+
+    p = sub.add_parser(
+        "xgboost-earn-inner-check",
+        help="xgboost-earn, XGBoost V3 (all rows and xgboost-earn's rows), "
+        "cc60-earn and naive-vol60 on the inner split, data up to 2021-12-31 "
+        "only (XGBOOST_EARN_SPEC.md §3.6)",
+    )
+    p.add_argument(
+        "--out",
+        type=Path,
+        default=Path("data/reports/V3/xgboost-earn-inner-check.json"),
+    )
+    p.add_argument("--no-track", action="store_true", help="skip MLflow logging")
+    p.set_defaults(func=cmd_xgboost_earn_inner_check)
 
     return parser
 
