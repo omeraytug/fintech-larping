@@ -24,6 +24,7 @@ from fintech_larper.models.vol_baselines import (
     HarEarningsForecaster,
 )
 from fintech_larper.models.xgb import XGBoostForecaster
+from fintech_larper.models.xgb_earn import XGBoostEarnForecaster
 
 MODELS: dict[str, type[Forecaster]] = {
     cls.name: cls
@@ -40,6 +41,7 @@ MODELS: dict[str, type[Forecaster]] = {
         GarmanKlassEarningsForecaster,
         HarEarningsForecaster,
         GjrGarchEarningsForecaster,
+        XGBoostEarnForecaster,
         # Built from stored forecasts (docs/COMBINATION_SPEC.md).
         Combo3,
         XGBoostACI,
