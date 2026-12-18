@@ -128,6 +128,14 @@ that was acquired or delisted by 2026 has no bars, and leaves the pool.
   from the pool and listed, never repaired (D7). The earnings coverage
   check starts at the stock's first bar, not at 2014, for stocks listed
   after 2014.
+- **The pool's earnings gap rule:** consecutive events 35 to 110 sessions
+  apart (the five stocks: 42 to 84), and two releases mapped to the same
+  session count as one event (the earliest release time is kept). A
+  missing quarter leaves a gap near 126 sessions; an extra event splits a
+  quarter into two gaps, one under 35. The five stocks' rule fitted their
+  calendars; across 500 companies it mostly rejected real ones: 16-week
+  fourth quarters (Costco, AutoZone), late full-year results, a short
+  March-to-May gap (Signet). The coverage check is unchanged.
 - **Rate limits:** about 1,000 requests to Yahoo. The ingest pauses
   between stocks and resumes from where it stopped.
 - **Market series:** the S&P 500 and VIX snapshot, already frozen, is
@@ -398,3 +406,4 @@ option was scored on any data.
 | 2026-12-18 | Tickers for the 500: 413 from OpenFIGI by ISIN, 87 set by hand with notes (OpenFIGI's other listings gave foreign or pre-2021 symbols). Added the price check against the filing's price on 2021-12-31, which accepts or rejects every ticker. | A wrong ticker, or one reused by another company (BBBY, SAIL), would otherwise bring the wrong stock's prices into the pool. |
 | 2026-12-18 | After the PR review, before any price fetch or code: the status names what has been read (filings, OpenFIGI); D1 records that there is no cross-check; lost stocks counted by reason and ticker source, with one correction allowed for a failing hand-set ticker; `xgboost-earn-pool-d2` declared (pooled rows, `xgboost-earn`'s settings, refit every 20), run only if D6 sets 60 for `xgboost-earn-pool`; the MLP takes ln σ_t for `scale`. | The review found that D6's 60-origin case would mix the pooled rows with fewer refits, that hand-set tickers could inflate the survivorship count, and that a raw, skewed σ_t would squeeze the five stocks' inputs in the MLP. |
 | 2026-12-18 | Five details fixed after the second PR review, before any price fetch, grid or code: the XGBoost tie-break order (V1's `select`: fewer rounds, shallower, larger minimum child weight); the D6 estimate (1,180 × one fit timed on random data of the last refit's shape); the D11 trigger (seed spread above the gap between the two best grid entries switches the MLP to 3-seed averages); AdamW named; §10's verification item marked done. | So that no tie-break, estimate or trigger is chosen after seeing results. |
+| 2026-12-18 | After the first pool fetch, before any snapshot or model read pool data: the pool's own earnings gap rule (35–110 sessions, same-session releases counted once; §2.3). Under the five stocks' 42–84 rule, 120 of 500 companies were lost on earnings (16 large, 30 mid, 74 small), 111 of them on gaps. The 95 lost on gaps or same-session duplicates alone are decided once more under the new rule; the record keeps each one's first decision. The 25 that fail the coverage check stay lost. | The gap rule is there to catch missing or extra events. Across 500 companies it mostly removed real but irregular calendars, a third of the small caps: a selection by reporting calendar the spec never meant to make. Decided on data quality alone, before any model result on pool data. |
