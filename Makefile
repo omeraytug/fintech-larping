@@ -9,7 +9,7 @@
 	backtest-timesfm-v3 backtest-combo backtest-aci report-combo \
 	xgboost-earn-inner-check backtest-xgboost-earn xgboost-gain-earn report-xgboost-earn \
 	xgboost-earn-early-inner-check backtest-xgboost-earn-early xgboost-gain-earn-early \
-	report-xgboost-earn-early \
+	report-xgboost-earn-early pool-draw pool-tickers \
 	notebooks-strip notebooks-run
 
 # Unit tests: no database, MLflow server, torch or checkpoint needed.
@@ -351,3 +351,14 @@ notebooks-run:
 	for nb in notebooks/*.ipynb; do \
 		uv run jupyter nbconvert --to notebook --execute "$$nb" --output-dir data/notebook-runs || exit 1; \
 	done
+
+# --- The pool of training stocks (docs/POOL_SPEC.md) ---------------------------
+# The companies of the committed 2021-12-31 N-PORT filings (pool/nport/) and
+# the fixed-seed draw of 500; no network. Never overwrites a different draw.
+pool-draw:
+	uv run fintech-larper pool-draw
+
+# A ticker for each drawn company: OpenFIGI's answers (fetched once, saved to
+# pool/openfigi.json) and the hand-set pool/ticker_overrides.csv.
+pool-tickers:
+	uv run fintech-larper pool-tickers

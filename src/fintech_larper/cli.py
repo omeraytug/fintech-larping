@@ -755,6 +755,97 @@ def _earn_inner_check(
     return 0
 
 
+POOL_COLUMNS = (
+    "isin",
+    "cusip",
+    "name",
+    "title",
+    "stratum",
+    "fund",
+    "accession",
+    "country",
+    "balance",
+    "value_usd",
+    "pct",
+    "price_usd",
+)
+
+
+def _write_once(path: Path, table) -> bool:
+    """Write `table` as CSV unless `path` holds different content: the
+    committed list and draw are never overwritten. True if written."""
+    text = table.to_csv(index=False)
+    if path.exists():
+        if path.read_text() != text:
+            raise RuntimeError(
+                f"{path} exists with different content; it is the committed "
+                "draw. Move it away only if the spec changes"
+            )
+        return False
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text)
+    return True
+
+
+def cmd_pool_draw(args: argparse.Namespace) -> int:
+    """POOL_SPEC.md §2.1: the companies of the committed N-PORT filings of
+    2021-12-31 and the fixed-seed draw of the pool. No network."""
+    from fintech_larper.data import pool
+
+    positions = pool.read_filings()
+    table = pool.companies(positions)
+    sample = pool.draw(table)
+    columns = list(POOL_COLUMNS)
+    for path, frame in ((pool.COMPANIES_PATH, table), (pool.SAMPLE_PATH, sample)):
+        written = _write_once(path, frame[columns])
+        print(f"{path}: {len(frame)} rows ({'written' if written else 'unchanged'})")
+    print(
+        "positions",
+        len(positions),
+        "| companies by stratum",
+        table["stratum"].value_counts().to_dict(),
+        "| drawn",
+        sample["stratum"].value_counts().to_dict(),
+        f"| seed {pool.SEED}",
+    )
+    return 0
+
+
+def cmd_pool_tickers(args: argparse.Namespace) -> int:
+    """POOL_SPEC.md §2.1: a ticker for each drawn company. OpenFIGI's answers
+    are fetched once and saved; hand-set tickers come from the overrides
+    file. Writes the tickers with their source."""
+    import json
+
+    import pandas as pd
+
+    from fintech_larper.data import pool
+
+    sample = pd.read_csv(pool.SAMPLE_PATH, dtype=str)
+    if pool.OPENFIGI_PATH.exists():
+        answers = json.loads(pool.OPENFIGI_PATH.read_text())
+        print(f"OpenFIGI answers read from {pool.OPENFIGI_PATH}")
+    else:
+        print(f"Asking OpenFIGI for {len(sample)} companies (about 2 minutes)")
+        answers = pool.openfigi_lookup(sample)
+        pool.OPENFIGI_PATH.write_text(json.dumps(answers, indent=1, sort_keys=True))
+    overrides = (
+        pd.read_csv(pool.OVERRIDES_PATH, dtype=str, keep_default_na=False)
+        if pool.OVERRIDES_PATH.exists()
+        else pd.DataFrame(columns=["isin", "ticker", "note"])
+    )
+    tickers = pool.resolve_tickers(sample, answers, overrides)
+    tickers.to_csv(pool.TICKERS_PATH, index=False)
+    print(tickers["source"].value_counts().to_string())
+    for source in ("openfigi-listings", "unresolved"):
+        rows = tickers[tickers["source"] == source]
+        if len(rows):
+            print(f"\n{source}:")
+            print(rows[["isin", "name", "ticker"]].to_string(index=False))
+    print(f"wrote {pool.TICKERS_PATH}")
+    return 0
+
+
 def cmd_xgboost_gain(args: argparse.Namespace) -> int:
     """V3 spec §4's feature-group diagnostic: the share of XGBoost's total
     gain from the OHLC, volume, market and earnings features, at each refit
@@ -994,6 +1085,20 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p.add_argument("--no-track", action="store_true", help="skip MLflow logging")
     p.set_defaults(func=cmd_xgboost_earn_inner_check)
+
+    p = sub.add_parser(
+        "pool-draw",
+        help="the pool's companies from the committed 2021-12-31 N-PORT filings "
+        "and the fixed-seed draw (POOL_SPEC.md §2.1)",
+    )
+    p.set_defaults(func=cmd_pool_draw)
+
+    p = sub.add_parser(
+        "pool-tickers",
+        help="a ticker for each drawn company, from OpenFIGI and hand-set "
+        "overrides (POOL_SPEC.md §2.1)",
+    )
+    p.set_defaults(func=cmd_pool_tickers)
 
     p = sub.add_parser(
         "xgboost-earn-early-inner-check",
