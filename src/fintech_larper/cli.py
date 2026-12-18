@@ -587,6 +587,49 @@ def cmd_xgboost_earn_inner_check(args: argparse.Namespace) -> int:
     (D7), relative CRPS against cc60-earn in price space, split by earnings
     window. Every snapshot is cut at 2021-12-31 on read. Reported only; it
     selects nothing. Results go to `--out`, which must not exist."""
+    from fintech_larper.models.xgb_earn import INNER_MODELS, XGBoostEarnInner
+
+    return _earn_inner_check(
+        args,
+        INNER_MODELS,
+        ("cc60-earn", "naive-vol60"),
+        XGBoostEarnInner,
+        "V3-xgboost-earn-inner-check",
+        "xgboost-earn inner check",
+    )
+
+
+def cmd_xgboost_earn_early_inner_check(args: argparse.Namespace) -> int:
+    """The inner check of XGBOOST_EARN_EARLY_SPEC.md §4: xgboost-earn-early,
+    xgboost-earn and cc60-earn on the V1 inner split, as
+    `xgboost-earn-inner-check`, with the training rows of each part of the
+    row rule. Reported only; it selects nothing."""
+    from fintech_larper.models.xgb_earn import (
+        EARLY_INNER_MODELS,
+        XGBoostEarnEarlyInner,
+    )
+
+    return _earn_inner_check(
+        args,
+        EARLY_INNER_MODELS,
+        ("cc60-earn",),
+        XGBoostEarnEarlyInner,
+        "V3-xgboost-earn-early-inner-check",
+        "xgboost-earn-early inner check",
+    )
+
+
+def _earn_inner_check(
+    args: argparse.Namespace,
+    inner_models: tuple,
+    other_models: tuple[str, ...],
+    leaf_model: type,
+    run_key: str,
+    run_title: str,
+) -> int:
+    """One fit of each of `inner_models` on targets up to 2020-06-30, scored
+    with `other_models` on the inner split against cc60-earn; their training
+    rows and the h1 leaf cover of `leaf_model`."""
     import json
     import time
 
@@ -604,11 +647,7 @@ def cmd_xgboost_earn_inner_check(args: argparse.Namespace) -> int:
     from fintech_larper.evaluation.walk_forward import history_until
     from fintech_larper.models import MODELS
     from fintech_larper.models.xgb import RECORD, selected_settings, xgboost_version
-    from fintech_larper.models.xgb_earn import (
-        INNER_MODELS,
-        XGBoostEarnInner,
-        leaf_cover,
-    )
+    from fintech_larper.models.xgb_earn import leaf_cover
 
     settings = selected_settings()
     if settings is None:
@@ -616,7 +655,7 @@ def cmd_xgboost_earn_inner_check(args: argparse.Namespace) -> int:
         return 1
     bars, earnings, hashes = load_inputs_until(TRAIN_END)
     frames = {t: stock_frame(bars, t, "V3") for t in SYMBOLS}
-    models = [*INNER_MODELS, MODELS["cc60-earn"], MODELS["naive-vol60"]]
+    models = [*inner_models, *(MODELS[name] for name in other_models)]
     t0 = time.perf_counter()
     summary = inner_check(models, frames, "cc60-earn", earnings)
     wall = time.perf_counter() - t0
@@ -626,7 +665,7 @@ def cmd_xgboost_earn_inner_check(args: argparse.Namespace) -> int:
     fit_at = inner_origins(frames[SYMBOLS[0]].index)[0]
     cut = {t: history_until(f, fit_at) for t, f in frames.items()}
     training = {}
-    for cls in INNER_MODELS:
+    for cls in inner_models:
         model = cls()
         if not model.load_cached(cut):
             raise RuntimeError(f"no cached inner fit of {cls.name}")
@@ -640,8 +679,16 @@ def cmd_xgboost_earn_inner_check(args: argparse.Namespace) -> int:
                 if "rows_dropped" in record
                 else {}
             ),
+            **(
+                {
+                    "by_part_h1": record["rows_by_part"]["1"],
+                    "by_part_h20": record["rows_by_part"]["20"],
+                }
+                if "rows_by_part" in record
+                else {}
+            ),
         }
-    earn = XGBoostEarnInner()
+    earn = leaf_model()
     earn.load_cached(cut)
     rows = earn.row_source(cut)(1)
     may_release = rows.x[:, rows.features.index("earn_w")] > 0
@@ -664,13 +711,13 @@ def cmd_xgboost_earn_inner_check(args: argparse.Namespace) -> int:
     for row in saved["relative_crps"]:
         if row["model"] != "cc60-earn":
             print(
-                f"{row['model']:<16} {row['horizon']:>6}: {row['estimate']:.3f} "
+                f"{row['model']:<18} {row['horizon']:>6}: {row['estimate']:.3f} "
                 f"[{row['lo']:.3f}, {row['hi']:.3f}]"
             )
     for row in saved.get("relative_crps_by_window", []):
         if row["model"] != "cc60-earn" and row["horizon"] in ("h1", "h1-20"):
             print(
-                f"{row['model']:<16} {row['window']:<12} {row['horizon']:>6}: "
+                f"{row['model']:<18} {row['window']:<12} {row['horizon']:>6}: "
                 f"{row['estimate']:.3f} [{row['lo']:.3f}, {row['hi']:.3f}]"
             )
     print(
@@ -682,8 +729,8 @@ def cmd_xgboost_earn_inner_check(args: argparse.Namespace) -> int:
     tracker = _tracker(args)
     if tracker is not None:
         run = tracker.start_run(
-            "V3-xgboost-earn-inner-check",
-            "xgboost-earn inner check",
+            run_key,
+            run_title,
             tags={
                 "git_sha": saved["git_sha"] or "unknown",
                 "hardware": saved["hardware"],
@@ -921,7 +968,11 @@ def build_parser() -> argparse.ArgumentParser:
         "cached refits (V3 spec §4)",
     )
     p.add_argument("--input-version", default="V3", choices=sorted(INPUT_COLUMNS))
-    p.add_argument("--model", default="xgboost", choices=["xgboost", "xgboost-earn"])
+    p.add_argument(
+        "--model",
+        default="xgboost",
+        choices=["xgboost", "xgboost-earn", "xgboost-earn-early"],
+    )
     p.add_argument(
         "--out",
         type=Path,
@@ -943,6 +994,19 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p.add_argument("--no-track", action="store_true", help="skip MLflow logging")
     p.set_defaults(func=cmd_xgboost_earn_inner_check)
+
+    p = sub.add_parser(
+        "xgboost-earn-early-inner-check",
+        help="xgboost-earn-early, xgboost-earn and cc60-earn on the inner split, "
+        "data up to 2021-12-31 only (XGBOOST_EARN_EARLY_SPEC.md §4)",
+    )
+    p.add_argument(
+        "--out",
+        type=Path,
+        default=Path("data/reports/V3/xgboost-earn-early-inner-check.json"),
+    )
+    p.add_argument("--no-track", action="store_true", help="skip MLflow logging")
+    p.set_defaults(func=cmd_xgboost_earn_early_inner_check)
 
     return parser
 
