@@ -59,6 +59,9 @@ PRICE_TOLERANCE = 0.01
 FETCH_START = EARNINGS_START  # one history request covers both uses
 STORE_END = EVAL_END + timedelta(days=1)  # exclusive
 PAUSE = 2.0  # seconds between companies
+# A throttled Yahoo often answers with nothing rather than an error, so an
+# empty answer is asked again after this pause before a company is lost.
+CONFIRM_PAUSE = 30.0
 
 Fetcher = Callable[[str, date, date], pd.DataFrame]
 EarningsFetcher = Callable[[str], pd.DataFrame | None]
@@ -121,7 +124,7 @@ def assess(
     """Decide one company. Earnings are fetched only if its bars pass."""
     history = normalize_history(raw_history, ticker)
     if history.empty:
-        return Outcome("no_data", "Yahoo returned no bars")
+        return Outcome("no_data", "Yahoo returned no bars (asked twice)")
     first_bar = history["session_date"].min().date()
 
     price, failure = price_check(history, filing_price)
@@ -146,6 +149,25 @@ def assess(
     if not report.ok:
         return Outcome("earnings", _issues(report), price, first_bar)
     return Outcome("kept", "", price, first_bar, bars, events)
+
+
+def _empty(answer: pd.DataFrame | None) -> bool:
+    return answer is None or len(answer) == 0
+
+
+def asked_twice(fetcher, pause: float = CONFIRM_PAUSE):
+    """`fetcher`, asked once more after `pause` when it answers with
+    nothing: only two empty answers count as Yahoo having no data."""
+
+    def call(*args):
+        answer = fetcher(*args)
+        if _empty(answer):
+            log.info("%s: empty answer; asking again in %.0fs", args[0], pause)
+            time.sleep(pause)
+            answer = fetcher(*args)
+        return answer
+
+    return call
 
 
 def to_attempt(tickers: pd.DataFrame, attempts: pd.DataFrame) -> pd.DataFrame:
@@ -218,6 +240,7 @@ def ingest_pool(
     fetch: Fetcher = fetch_history,
     fetch_earnings: EarningsFetcher = fetch_earnings_dates,
     pause: float = PAUSE,
+    confirm_pause: float = CONFIRM_PAUSE,
 ) -> pd.DataFrame:
     """Try every company of `tickers` not yet tried (at most `limit`), and
     return the new `pool_attempts` rows. A fetch that raises (rate limit,
@@ -230,6 +253,8 @@ def ingest_pool(
         return todo
     end = today or date.today()  # exclusive: no partial session
     run_id = _start_run(engine, list(todo["ticker"]), FETCH_START, end)
+    fetch = asked_twice(fetch, confirm_pause)
+    fetch_earnings = asked_twice(fetch_earnings, confirm_pause)
     rows = 0
     try:
         for i, row in enumerate(todo.itertuples(index=False)):
@@ -254,8 +279,10 @@ def ingest_pool(
                 outcome.status,
                 outcome.detail,
             )
-    except Exception as exc:
-        _finish_run(engine, run_id, "failed", error=str(exc), rows_upserted=rows)
+    except BaseException as exc:  # Ctrl-C too: never left "running"
+        _finish_run(
+            engine, run_id, "failed", error=str(exc) or repr(exc), rows_upserted=rows
+        )
         raise
     _finish_run(engine, run_id, "succeeded", rows_upserted=rows)
     attempts = load_attempts(engine)

@@ -60,8 +60,9 @@ def run(engine: Engine, tickers=TICKERS, **kwargs) -> pd.DataFrame:
         tickers,
         PRICES,
         today=TODAY,
-        fetch_earnings=fetch_earnings,
+        fetch_earnings=kwargs.pop("fetch_earnings", fetch_earnings),
         pause=0,
+        confirm_pause=0,
         **kwargs,
     )
 
@@ -134,3 +135,41 @@ def test_pool_snapshots_are_files_of_their_own(engine: Engine, tmp_path) -> None
     )
     assert info.path.name == "pool_earnings_20140101_20261002.parquet"
     assert info.rows == count(engine, pool_earnings_events)
+
+
+def test_an_empty_answer_is_asked_again_before_a_company_is_lost(
+    engine: Engine,
+) -> None:
+    calls = []
+
+    def throttled(ticker, start, end):
+        calls.append(ticker)
+        if ticker == "AAA" and calls.count("AAA") == 1:
+            return pd.DataFrame()  # what yfinance gives when throttled
+        return fetch(ticker, start, end)
+
+    earnings_calls = []
+
+    def throttled_earnings(ticker):
+        earnings_calls.append(ticker)
+        return None if len(earnings_calls) == 1 else fetch_earnings(ticker)
+
+    new = run(engine, fetch=throttled, fetch_earnings=throttled_earnings)
+    assert new.set_index("isin")["status"].to_dict() == {
+        "I1": "kept",
+        "I2": "price_check",
+        "I3": "no_data",
+    }
+    assert calls.count("AAA") == 2 and calls.count("GONE") == 2
+    assert earnings_calls == ["AAA", "AAA"]
+
+
+def test_an_interrupted_run_is_recorded_as_failed(engine: Engine) -> None:
+    def interrupted(ticker, start, end):
+        raise KeyboardInterrupt
+
+    with pytest.raises(KeyboardInterrupt):
+        run(engine, fetch=interrupted)
+    with engine.connect() as conn:
+        status = conn.execute(select(ingestion_runs.c.status)).scalars().all()
+    assert status == ["failed"]

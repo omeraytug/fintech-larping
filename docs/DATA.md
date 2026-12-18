@@ -147,6 +147,9 @@ three ways:
   run in one request. Yahoo's 2021-12-31 close, multiplied back by every
   later split, must be within 1% of the filing's price (position value ÷
   shares held), or the ticker is rejected.
+- **Empty answers asked twice.** A throttled Yahoo often returns an empty
+  table instead of an error, so an empty history or earnings answer is asked
+  again after 30 seconds; only two empty answers count as no data.
 - **Lost, not failed.** A company that fails any check is recorded in
   `pool_attempts` and left out; the run goes on. The bar and earnings checks
   are those above, from the stock's first bar if it listed after 2016 (bars)
