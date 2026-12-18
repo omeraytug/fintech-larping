@@ -862,6 +862,7 @@ POOL_RECORD_COLUMNS = [
     "first_bar",
     "bars",
     "events",
+    "earlier",
 ]
 
 
@@ -941,14 +942,18 @@ def cmd_pool_snapshot(args: argparse.Namespace) -> int:
 
     from fintech_larper.data import pool
     from fintech_larper.data.db import get_engine
-    from fintech_larper.data.pool_ingest import load_attempts
+    from fintech_larper.data.pool_ingest import load_attempts, to_attempt
     from fintech_larper.data.snapshot import SnapshotMismatchError, export_snapshot
 
     engine = get_engine()
     attempts = load_attempts(engine)
     tickers = pd.read_csv(pool.TICKERS_PATH, dtype=str, keep_default_na=False)
-    untried = set(tickers["isin"]) - set(attempts["isin"])
-    if untried:
+    try:  # every drawn company decided with the ticker it now has
+        untried = to_attempt(tickers, attempts)
+    except ValueError as exc:
+        print(exc, file=sys.stderr)
+        return 1
+    if len(untried):
         print(
             f"{len(untried)} drawn companies not yet tried: run pool-ingest",
             file=sys.stderr,
@@ -956,13 +961,13 @@ def cmd_pool_snapshot(args: argparse.Namespace) -> int:
         return 1
     record = attempts[POOL_RECORD_COLUMNS].sort_values(["isin", "ticker"])
     record["first_bar"] = pd.to_datetime(record["first_bar"]).dt.strftime("%Y-%m-%d")
-    try:
-        _write_once(POOL_RECORD_PATH, record)
+    try:  # the record last: a refused snapshot leaves it unwritten
         for dataset, path in _pool_snapshot_paths().items():
             start, end = (pd.Timestamp(x).date() for x in path.stem.split("_")[-2:])
             info = export_snapshot(engine, path.parent, start, end, dataset)
             action = "Wrote" if info.written else "Unchanged:"
             print(f"{action} {info.rows} rows in {info.path}\nsha256: {info.sha256}")
+        _write_once(POOL_RECORD_PATH, record)
     except (RuntimeError, SnapshotMismatchError) as exc:
         print(exc, file=sys.stderr)
         return 1
