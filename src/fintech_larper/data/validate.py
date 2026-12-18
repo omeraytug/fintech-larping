@@ -192,12 +192,14 @@ def validate_market(
     return report
 
 
-def check_earnings_gaps(df: pd.DataFrame) -> ValidationIssue | None:
+def check_earnings_gaps(
+    df: pd.DataFrame, gap_sessions: tuple[int, int] = EARNINGS_GAP_SESSIONS
+) -> ValidationIssue | None:
     """Consecutive events must be about a quarter apart (see the bounds)."""
     dates = pd.DatetimeIndex(df["session_date"]).sort_values()
     position = xnys_sessions(dates[0], dates[-1]).get_indexer(dates)
     gaps = pd.Series(position).diff().iloc[1:]
-    low, high = EARNINGS_GAP_SESSIONS
+    low, high = gap_sessions
     bad = gaps[(gaps < low) | (gaps > high)]
     if bad.empty:
         return None
@@ -228,7 +230,11 @@ def check_earnings_coverage(
 
 
 def validate_earnings(
-    df: pd.DataFrame, ticker: str, expected_start: date, expected_end: date
+    df: pd.DataFrame,
+    ticker: str,
+    expected_start: date,
+    expected_end: date,
+    gap_sessions: tuple[int, int] = EARNINGS_GAP_SESSIONS,
 ) -> ValidationReport:
     report = ValidationReport(ticker=f"{ticker} earnings", rows=len(df))
     if df.empty:
@@ -239,7 +245,7 @@ def validate_earnings(
         check_missing_values(df, ("session_date", "release_time")),
         check_duplicate_dates(df),
         check_non_session_dates(df),
-        check_earnings_gaps(df),
+        check_earnings_gaps(df, gap_sessions),
         check_earnings_coverage(df, expected_start, expected_end),
     )
     report.issues.extend(issue for issue in checks if issue)
