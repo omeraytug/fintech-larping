@@ -169,6 +169,9 @@ pool_attempts = Table(
     Column("bars", Integer),
     Column("events", Integer),
     Column("ingestion_run_id", BigInteger, ForeignKey("ingestion_runs.id")),
+    # The first decision ("status: detail") of a company decided once more
+    # under the pool's earnings gap rule (POOL_SPEC.md §2.3); else null.
+    Column("earlier", Text),
     Column(
         "attempted_at",
         DateTime(timezone=True),

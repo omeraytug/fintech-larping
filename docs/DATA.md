@@ -153,7 +153,11 @@ three ways:
 - **Lost, not failed.** A company that fails any check is recorded in
   `pool_attempts` and left out; the run goes on. The bar and earnings checks
   are those above, from the stock's first bar if it listed after 2016 (bars)
-  or 2014 (earnings).
+  or 2014 (earnings). The earnings gaps may be 35 to 110 sessions (42 to 84
+  for the five stocks), and two releases mapped to one session count as one
+  event (`POOL_SPEC.md` §2.3). A company lost on the gap or duplicate checks
+  alone under the five stocks' rule was decided once more under this one;
+  `pool_attempts.earlier` keeps its first decision.
 
 `make pool-snapshot` refuses until every company is decided, then writes
 `pool_bars_20160101_20261002.parquet`, `pool_earnings_20140101_20261002.parquet`

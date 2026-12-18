@@ -12,6 +12,7 @@ from fintech_larper.data import pool_ingest as pi
 from fintech_larper.data.schema import (
     daily_bars,
     ingestion_runs,
+    pool_attempts,
     pool_daily_bars,
     pool_earnings_events,
 )
@@ -173,3 +174,22 @@ def test_an_interrupted_run_is_recorded_as_failed(engine: Engine) -> None:
     with engine.connect() as conn:
         status = conn.execute(select(ingestion_runs.c.status)).scalars().all()
     assert status == ["failed"]
+
+
+def test_a_company_decided_again_keeps_its_first_decision(engine: Engine) -> None:
+    run(engine)
+    first = "earnings: earnings_gaps: 1 gap(s) between events outside 42-84 sessions"
+    with engine.begin() as conn:  # AAA as the five stocks' rule left it
+        conn.execute(
+            pool_attempts.update()
+            .where(pool_attempts.c.isin == "I1")
+            .values(status="earnings", detail=first.split(": ", 1)[1])
+        )
+        conn.execute(pool_daily_bars.delete())
+        conn.execute(pool_earnings_events.delete())
+    again = run(engine)
+    assert list(again["isin"]) == ["I1"]
+    row = pi.load_attempts(engine).set_index("isin").loc["I1"]
+    assert row["status"] == "kept" and row["earlier"] == first
+    assert count(engine, pool_daily_bars) == row["bars"]
+    assert run(engine).empty  # decided again only once
