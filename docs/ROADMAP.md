@@ -132,6 +132,10 @@ metric decisions are final and metric changes never require re-running models.
 - [x] `xgboost-earn` inner check, backtest (run 26) and results: `XGBOOST_EARN_RESULTS.md` (beats `cc60-earn` at h1 only, 0.991, in and outside release windows; level over all horizons, 1.004, so `cc60-earn` stays the bar; against XGBoost V3 17% better at h1 in release windows and 1.4% over all horizons; median unchanged)
 - [x] `xgboost-earn` with the early training rows spec (`XGBOOST_EARN_EARLY_SPEC.md`) and code: `xgboost-earn-early`, `xgboost-earn` plus the 2016–2017 rows whose window cannot hold a release, scaled by `σᶜ√h` (committed before any 2022+ run)
 - [x] `xgboost-earn-early` inner check, backtest (run 27) and results: `XGBOOST_EARN_EARLY_RESULTS.md` (level with `xgboost-earn` at every horizon, 1.000 over h1–20, despite a 2.7% gain on the inner split; `xgboost-earn` stays as it is)
+- [x] Pooling spec (`POOL_SPEC.md`): `xgboost-earn-pool` and `mlp-earn-pool`, trained on the five stocks plus about 500 US stocks drawn from the S&P 1500 holdings of 2021-12-31 (SEC N-PORT filings of IVV, IJH, IJR), forecasting only the five (committed before any fetch or code)
+- [ ] Pool data: the stock list (committed under `pool/`), ingestion into separate tables, validated and frozen in their own snapshots
+- [ ] `xgboost-earn-pool` and `mlp-earn-pool`: code, inner validation grids, inner check, backtests, results
+- [ ] Candidate, not yet specified: a sequence model trained on the pool (a Temporal Fusion Transformer or a DeepAR-style network) that reads the raw last ~60 sessions instead of hand-made features, with the earnings timing as a known future input and the same √V target scale. Not the price-only, five-stock kind `IMPROVEMENT_RESEARCH.md` §2 rules out: it gets the earnings information and about 100 times the rows. Its own spec, most worth writing if pooling helps the trees or the MLP (`POOL_SPEC.md` D9)
 
 ## Later
 

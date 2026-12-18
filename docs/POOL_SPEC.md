@@ -54,19 +54,42 @@ market's, its own earnings timing and jump, and its own scaled move
   S&P Small-Cap ETFs (IVV, IJH, IJR) on 2021-12-31, from their Form
   N-PORT filings with the SEC. These are dated, public and filed at the
   time, so the list uses no information after 2021. Together the three
-  funds hold the S&P Composite 1500. Where iShares' own dated holdings
-  files for the same date differ, the difference is listed.
+  funds hold the S&P Composite 1500. The filings (report period
+  2021-12-31, all filed 2022-02-25): IVV 0001752724-22-046281 (505 stock
+  positions), IJH 0001752724-22-046262 (400), IJR 0001752724-22-046380
+  (602). iShares' own dated holdings files could not be downloaded
+  (2026-12-18), so there is no cross-check.
 - **Not used:** today's index lists (they select on survival to 2026 and
   on later index joins) and Wikipedia's change lists (the S&P 500 page has
   none; the 400 list is labelled "Selected", the 600 list starts in 2020;
   read 2026-12-18).
-- **Sample:** 500 stocks drawn at random from the 1,500, with a fixed
-  seed, in proportion to the three indexes (about 167 large, 133 mid, 200
-  small). The five project stocks are left out of the draw. The five are
-  two large, two mid and one small cap, so the pool keeps their mix.
-- **Committed:** the list of the 1,500 holdings (name, CUSIP, the 2021
-  ticker), the seed, the 500 drawn and the filings' accession numbers, in
-  `data/pool/` under version control.
+- **Units:** one per company. A company with two share classes in the
+  filings (6 cases, such as Alphabet) keeps the class with the larger
+  position value; a stock held by two funds (one case) belongs to the
+  fund with the larger position. The filings identify stocks by CUSIP and
+  ISIN only, without tickers.
+- **Sample:** 500 companies drawn at random with a fixed seed, in
+  proportion to the three indexes (about 167 large, 133 mid, 200 small),
+  from the 2021 list itself, before any ticker is looked up. The five
+  project stocks are left out of the draw. The five are two large, two
+  mid and one small cap, so the pool keeps their mix.
+- **Tickers, for the 500 only:** the current US ticker that OpenFIGI
+  gives for the 2021 ISIN. Where it gives none, a ticker set by hand (the
+  current one if the company still trades, else its 2021 ticker), with a
+  note, in `pool/ticker_overrides.csv`. Each ticker is committed with its
+  source.
+- **Price check:** a ticker is accepted only if Yahoo's close on
+  2021-12-31, adjusted for the splits Yahoo lists after that date, is
+  within 1% of the filing's price (position value ÷ shares held). A wrong
+  ticker, or one now used by another company, fails it, and the company
+  counts as lost (§2.2). The hand-set notes are not evidence; this check
+  is.
+  A 2021 ISIN often stops resolving while the company still trades (a
+  stock split, a move of its legal home, a new holding company): on
+  2026-12-18, 1,231 of the 1,506 ISINs gave a current US ticker directly.
+- **Committed:** the three filings, the list of companies, the seed, the
+  500 drawn and their tickers with sources, in `pool/` at the top of the
+  repository (`data/` is not under version control).
 
 ### 2.2 Survivorship
 
@@ -74,8 +97,8 @@ Yahoo Finance has no data for delisted stocks. A stock in the 2021 list
 that was acquired or delisted by 2026 has no bars, and leaves the pool.
 - Those stocks are counted and listed in the ingestion record, by
   reason: no data, ticker not found.
-- A renamed ticker (a 2021 ticker that now trades under another) is mapped
-  by hand from the issuer's SEC filings, and each mapping is committed.
+- A company that still trades under another ticker or identifier is
+  kept, through the ticker rule of §2.1.
 - The survivors' 2016–2021 rows may be calmer than the lost stocks'.
   This matters less for volatility than for returns, but the pool lacks
   some failed companies' extreme tails. The results state the count lost.
@@ -340,3 +363,5 @@ option was scored on any data.
 | 2026-12-18 | Initial draft, before any fetch, code or run: `xgboost-earn-pool`, `xgboost-earn` trained also on about 500 US stocks from the S&P 1500 holdings of 2021-12-31; tree settings chosen again on the pooled inner split; inner check; comparisons against `xgboost-earn` and `cc60-earn`; open decisions D1–D8. | `IMPROVEMENT_RESEARCH.md` §3.5; the inner validation chose the simplest trees, a sign of too little data. Chosen after runs 26 and 27, as the caveat states. |
 | 2026-12-18 | D1–D8 settled as recommended. `mlp-earn-pool` added: the same inputs, target, loss and rows with a neural network, its grid on the same inner split, primary comparison against `xgboost-earn-pool`; open decisions D9–D12. | The user's answers. The MLP tests whether a neural network gains more from the pool than the trees, which five stocks' rows could not test. |
 | 2026-12-18 | D9–D12 settled as recommended, before any fetch or code: the MLP takes `xgboost-earn-pool`'s inputs, target and loss; grid of width 64/256 × 2/3 layers × 5/10/20/40 epochs; one seed per fit; named `mlp-earn-pool`. | The user's answers. |
+| 2026-12-18 | §2.1 made concrete after checking the sources, before any price fetch: the three N-PORT filings (accession numbers), one unit per company, the draw from the 2021 list before any ticker lookup, tickers for the 500 only (OpenFIGI, else the 2021 ticker checked by hand), committed under `pool/`. No cross-check against iShares' own files. | The filings carry no tickers, and many 2021 ISINs no longer resolve though the company still trades. Drawing first keeps later survival out of the selection. |
+| 2026-12-18 | Tickers for the 500: 413 from OpenFIGI by ISIN, 87 set by hand with notes (OpenFIGI's other listings gave foreign or pre-2021 symbols). Added the price check against the filing's price on 2021-12-31, which accepts or rejects every ticker. | A wrong ticker, or one reused by another company (BBBY, SAIL), would otherwise bring the wrong stock's prices into the pool. |
