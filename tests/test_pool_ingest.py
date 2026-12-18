@@ -64,6 +64,12 @@ def test_a_ticker_that_started_trading_after_2021_fails() -> None:
     assert out.status == "price_check" and "no bar on 2021-12-31" in out.detail
 
 
+@pytest.mark.parametrize("filing_price", [float("nan"), float("inf"), 0.0, -5.0])
+def test_an_unusable_filing_price_never_passes(filing_price) -> None:
+    out = pi.assess("AAA", history(), filing_price, no_earnings_call)
+    assert out.status == "price_check" and "no usable filing price" in out.detail
+
+
 def test_no_bars_is_no_data() -> None:
     out = pi.assess("GONE", pd.DataFrame(), 10.0, no_earnings_call)
     assert out.status == "no_data"

@@ -911,7 +911,11 @@ def cmd_pool_ingest(args: argparse.Namespace) -> int:
     engine = get_engine()
     init_db(engine)  # creates the pool tables if missing
     new = ingest_pool(
-        engine, tickers, prices, limit=args.limit, pause=args.pause or PAUSE
+        engine,
+        tickers,
+        prices,
+        limit=args.limit,
+        pause=PAUSE if args.pause is None else args.pause,
     )
     print(f"\nthis run: {len(new)} companies")
     attempts = load_attempts(engine)

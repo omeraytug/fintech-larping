@@ -94,8 +94,9 @@ def test_an_interrupted_run_keeps_what_it_decided_and_resumes(engine: Engine) ->
             raise ConnectionError("rate limited")
         return fetch(ticker, start, end)
 
-    with pytest.raises(ConnectionError):
+    with pytest.raises(RuntimeError, match=r"fetching BBB \(I2\)") as failed:
         run(engine, fetch=flaky)
+    assert isinstance(failed.value.__cause__, ConnectionError)
     assert list(pi.load_attempts(engine)["isin"]) == ["I1"]
     resumed = run(engine)
     assert sorted(resumed["isin"]) == ["I2", "I3"]

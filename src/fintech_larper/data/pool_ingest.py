@@ -83,6 +83,8 @@ def price_check(history: pd.DataFrame, filing_price: float) -> tuple[float | Non
     Yahoo's Close is adjusted for every split up to today; multiplying it by
     the splits after PRICE_DATE gives back the price the filing saw.
     """
+    if not (math.isfinite(filing_price) and filing_price > 0):
+        return None, f"no usable filing price ({filing_price})"
     dates = pd.DatetimeIndex(history["session_date"])
     on_day = history.loc[dates == pd.Timestamp(PRICE_DATE), "close"]
     if on_day.empty:
@@ -94,7 +96,7 @@ def price_check(history: pd.DataFrame, filing_price: float) -> tuple[float | Non
     ]
     price = float(on_day.iloc[0]) * math.prod(later)
     ratio = price / filing_price
-    if abs(ratio - 1) > PRICE_TOLERANCE:
+    if not math.isfinite(ratio) or abs(ratio - 1) > PRICE_TOLERANCE:
         return price, (
             f"Yahoo {price:.4g} against the filing's {filing_price:.4g} "
             f"(ratio {ratio:.3f}; later splits {math.prod(later):g})"
@@ -234,8 +236,13 @@ def ingest_pool(
             if i:
                 time.sleep(pause)
             filing_price = float(filing_prices[row.isin])
-            raw = fetch(row.ticker, FETCH_START, end)
-            outcome = assess(row.ticker, raw, filing_price, fetch_earnings)
+            try:
+                raw = fetch(row.ticker, FETCH_START, end)
+                outcome = assess(row.ticker, raw, filing_price, fetch_earnings)
+            except Exception as exc:
+                raise RuntimeError(
+                    f"fetching {row.ticker} ({row.isin}) failed: {exc!r}"
+                ) from exc
             _record(engine, row, outcome, filing_price, run_id)
             rows += len(outcome.bars) + len(outcome.events)
             log.info(
