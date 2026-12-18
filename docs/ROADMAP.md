@@ -131,6 +131,7 @@ metric decisions are final and metric changes never require re-running models.
 - [x] XGBoost with the earnings treatment spec (`XGBOOST_EARN_SPEC.md`) and code: `xgboost-earn`, XGBoost V3 with its target scaled by `cc60-earn`'s h-session std and two jump features, training rows from 8 past events (committed before any 2022+ run)
 - [x] `xgboost-earn` inner check, backtest (run 26) and results: `XGBOOST_EARN_RESULTS.md` (beats `cc60-earn` at h1 only, 0.991, in and outside release windows; level over all horizons, 1.004, so `cc60-earn` stays the bar; against XGBoost V3 17% better at h1 in release windows and 1.4% over all horizons; median unchanged)
 - [x] `xgboost-earn` with the early training rows spec (`XGBOOST_EARN_EARLY_SPEC.md`) and code: `xgboost-earn-early`, `xgboost-earn` plus the 2016–2017 rows whose window cannot hold a release, scaled by `σᶜ√h` (committed before any 2022+ run)
+- [x] `xgboost-earn-early` inner check, backtest (run 27) and results: `XGBOOST_EARN_EARLY_RESULTS.md` (level with `xgboost-earn` at every horizon, 1.000 over h1–20, despite a 2.7% gain on the inner split; `xgboost-earn` stays as it is)
 
 ## Later
 
