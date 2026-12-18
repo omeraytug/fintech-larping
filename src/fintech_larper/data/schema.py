@@ -54,26 +54,36 @@ ingestion_runs = Table(
     ),
 )
 
+
+def _bar_columns(ticker: Column) -> list[Column]:
+    """Daily bar columns, shared by the five stocks and the pool."""
+    return [
+        ticker,
+        Column("session_date", Date, primary_key=True),
+        Column("open", Double, nullable=False),
+        Column("high", Double, nullable=False),
+        Column("low", Double, nullable=False),
+        # Yahoo's Close is split-adjusted; Adj Close also reflects dividends.
+        Column("close", Double, nullable=False),
+        Column("adj_close", Double, nullable=False),
+        Column("volume", BigInteger, nullable=False),
+        Column("dividends", Double, nullable=False, server_default="0"),
+        Column("stock_splits", Double, nullable=False, server_default="0"),
+        Column("ingestion_run_id", BigInteger, ForeignKey("ingestion_runs.id")),
+        Column(
+            "ingested_at",
+            DateTime(timezone=True),
+            nullable=False,
+            server_default=func.now(),
+        ),
+    ]
+
+
 daily_bars = Table(
     "daily_bars",
     metadata,
-    Column("ticker", Text, ForeignKey("tickers.symbol"), primary_key=True),
-    Column("session_date", Date, primary_key=True),
-    Column("open", Double, nullable=False),
-    Column("high", Double, nullable=False),
-    Column("low", Double, nullable=False),
-    # Yahoo's Close is split-adjusted; Adj Close also reflects dividends.
-    Column("close", Double, nullable=False),
-    Column("adj_close", Double, nullable=False),
-    Column("volume", BigInteger, nullable=False),
-    Column("dividends", Double, nullable=False, server_default="0"),
-    Column("stock_splits", Double, nullable=False, server_default="0"),
-    Column("ingestion_run_id", BigInteger, ForeignKey("ingestion_runs.id")),
-    Column(
-        "ingested_at",
-        DateTime(timezone=True),
-        nullable=False,
-        server_default=func.now(),
+    *_bar_columns(
+        Column("ticker", Text, ForeignKey("tickers.symbol"), primary_key=True)
     ),
 )
 
@@ -97,22 +107,77 @@ market_bars = Table(
     ),
 )
 
+
 # Past earnings releases (V3 data). `session_date` is the first session whose
 # close follows the release, the first one whose prices can reflect it. Only
 # the timing is stored: Yahoo's EPS estimates and surprises are revised after
 # the fact, so they are not information a model could have had.
+def _earnings_columns(ticker: Column) -> list[Column]:
+    """Earnings event columns, shared by the five stocks and the pool."""
+    return [
+        ticker,
+        Column("session_date", Date, primary_key=True),
+        Column("release_time", DateTime(timezone=True), nullable=False),
+        Column("ingestion_run_id", BigInteger, ForeignKey("ingestion_runs.id")),
+        Column(
+            "ingested_at",
+            DateTime(timezone=True),
+            nullable=False,
+            server_default=func.now(),
+        ),
+    ]
+
+
 earnings_events = Table(
     "earnings_events",
     metadata,
-    Column("ticker", Text, ForeignKey("tickers.symbol"), primary_key=True),
-    Column("session_date", Date, primary_key=True),
-    Column("release_time", DateTime(timezone=True), nullable=False),
+    *_earnings_columns(
+        Column("ticker", Text, ForeignKey("tickers.symbol"), primary_key=True)
+    ),
+)
+
+# The pool of training stocks (docs/POOL_SPEC.md §2.3): the same columns in
+# tables of their own, so the five stocks' tables and snapshots never change.
+# Pool tickers are not in `tickers`; `pool_attempts` records each one.
+pool_daily_bars = Table(
+    "pool_daily_bars", metadata, *_bar_columns(Column("ticker", Text, primary_key=True))
+)
+pool_earnings_events = Table(
+    "pool_earnings_events",
+    metadata,
+    *_earnings_columns(Column("ticker", Text, primary_key=True)),
+)
+
+# One row per pool company and ticker tried: the ingestion record of
+# POOL_SPEC.md §2.2. A company has a second row only if its hand-set ticker
+# failed the price check and was corrected.
+POOL_STATUSES = ("kept", "no_data", "price_check", "bars", "earnings")
+pool_attempts = Table(
+    "pool_attempts",
+    metadata,
+    Column("isin", Text, primary_key=True),
+    Column("ticker", Text, primary_key=True),
+    Column("source", Text, nullable=False),
+    Column("stratum", Text, nullable=False),
+    Column("status", Text, nullable=False),
+    Column("detail", Text, nullable=False, server_default=""),
+    # Position value / shares held in the 2021-12-31 filing, and Yahoo's
+    # 2021-12-31 close multiplied back by every later split.
+    Column("filing_price", Double, nullable=False),
+    Column("yahoo_price", Double),
+    Column("first_bar", Date),  # first session Yahoo has since 2014
+    Column("bars", Integer),
+    Column("events", Integer),
     Column("ingestion_run_id", BigInteger, ForeignKey("ingestion_runs.id")),
     Column(
-        "ingested_at",
+        "attempted_at",
         DateTime(timezone=True),
         nullable=False,
         server_default=func.now(),
+    ),
+    CheckConstraint(
+        "status IN (" + ", ".join(f"'{s}'" for s in POOL_STATUSES) + ")",
+        name="ck_pool_attempts_status",
     ),
 )
 

@@ -6,7 +6,13 @@ from datetime import date
 import pandas as pd
 from sqlalchemy import Engine, Table, select
 
-from fintech_larper.data.schema import daily_bars, earnings_events, market_bars
+from fintech_larper.data.schema import (
+    daily_bars,
+    earnings_events,
+    market_bars,
+    pool_daily_bars,
+    pool_earnings_events,
+)
 
 DATA_COLUMNS = (
     "open",
@@ -53,6 +59,7 @@ def load_bars(
     start: date | None = None,
     end: date | None = None,
     columns: Sequence[str] = DATA_COLUMNS,
+    table: Table = daily_bars,
 ) -> pd.DataFrame:
     """Load daily bars as a long frame sorted by (ticker, session_date).
 
@@ -61,7 +68,14 @@ def load_bars(
     unknown = set(columns) - set(DATA_COLUMNS)
     if unknown:
         raise ValueError(f"Unknown columns: {sorted(unknown)}")
-    return _load(engine, daily_bars, "ticker", tickers, start, end, columns)
+    return _load(engine, table, "ticker", tickers, start, end, columns)
+
+
+def load_pool_bars(
+    engine: Engine, start: date | None = None, end: date | None = None
+) -> pd.DataFrame:
+    """The pool's daily bars (docs/POOL_SPEC.md §2.3), as `load_bars`."""
+    return load_bars(engine, start=start, end=end, table=pool_daily_bars)
 
 
 def load_market(
@@ -81,12 +95,20 @@ def load_earnings(
     tickers: Sequence[str] | None = None,
     start: date | None = None,
     end: date | None = None,
+    table: Table = earnings_events,
 ) -> pd.DataFrame:
     """Earnings events sorted by (ticker, session_date).
 
     `start` and `end` are inclusive and apply to `session_date`, the first
     session that can reflect the release. `release_time` is in UTC.
     """
-    df = _load(engine, earnings_events, "ticker", tickers, start, end, ["release_time"])
+    df = _load(engine, table, "ticker", tickers, start, end, ["release_time"])
     df["release_time"] = pd.to_datetime(df["release_time"], utc=True)
     return df
+
+
+def load_pool_earnings(
+    engine: Engine, start: date | None = None, end: date | None = None
+) -> pd.DataFrame:
+    """The pool's earnings events, as `load_earnings`."""
+    return load_earnings(engine, start=start, end=end, table=pool_earnings_events)

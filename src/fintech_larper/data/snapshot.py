@@ -17,7 +17,13 @@ from pathlib import Path
 import pandas as pd
 from sqlalchemy import Engine
 
-from fintech_larper.data.load import load_bars, load_earnings, load_market
+from fintech_larper.data.load import (
+    load_bars,
+    load_earnings,
+    load_market,
+    load_pool_bars,
+    load_pool_earnings,
+)
 
 # Row identity across datasets; whichever of these a frame has orders it.
 SORT_KEYS = ("ticker", "symbol", "session_date")
@@ -26,6 +32,10 @@ LOADERS: dict[str, Callable[..., pd.DataFrame]] = {
     "bars": load_bars,
     "market": load_market,
     "earnings": load_earnings,
+    # The pool of training stocks (docs/POOL_SPEC.md §2.3): files of their
+    # own, so the three snapshots above never change.
+    "pool_bars": load_pool_bars,
+    "pool_earnings": load_pool_earnings,
 }
 
 

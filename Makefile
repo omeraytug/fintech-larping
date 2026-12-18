@@ -9,7 +9,7 @@
 	backtest-timesfm-v3 backtest-combo backtest-aci report-combo \
 	xgboost-earn-inner-check backtest-xgboost-earn xgboost-gain-earn report-xgboost-earn \
 	xgboost-earn-early-inner-check backtest-xgboost-earn-early xgboost-gain-earn-early \
-	report-xgboost-earn-early pool-draw pool-tickers \
+	report-xgboost-earn-early pool-draw pool-tickers pool-ingest pool-snapshot \
 	notebooks-strip notebooks-run
 
 # Unit tests: no database, MLflow server, torch or checkpoint needed.
@@ -362,3 +362,14 @@ pool-draw:
 # pool/openfigi.json) and the hand-set pool/ticker_overrides.csv.
 pool-tickers:
 	uv run fintech-larper pool-tickers
+
+# Yahoo bars and earnings for the 500 drawn companies, one at a time, into the
+# pool tables (about 1,000 requests, ~30 minutes). Resumes where a run
+# stopped; refuses once the pool snapshot exists. LIMIT=10 tries ten.
+pool-ingest:
+	uv run fintech-larper pool-ingest $(if $(LIMIT),--limit $(LIMIT))
+
+# Freezes the pool once every company is decided: the two pool snapshots and
+# pool/ingest_record.csv. Never overwrites either.
+pool-snapshot:
+	uv run fintech-larper pool-snapshot
