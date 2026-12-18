@@ -36,6 +36,7 @@ def test_registry() -> None:
         "har-earn",
         "gjrt-earn",
         "xgboost-earn",
+        "xgboost-earn-early",
         # Built from stored forecasts (COMBINATION_SPEC.md).
         "combo-3",
         "xgboost-aci",
