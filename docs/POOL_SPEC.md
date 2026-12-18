@@ -19,8 +19,9 @@ the changelog at the bottom.
 
 **Status: decided.** The user confirmed the recommended option for every
 decision in §9 on 2026-12-18: D1–D8 (the pool and `xgboost-earn-pool`),
-then D9–D12 (`mlp-earn-pool`, added at the user's request). Nothing has
-been fetched, coded, trained or run.
+then D9–D12 (`mlp-earn-pool`, added at the user's request). No price
+data has been fetched, and no model has been coded, trained or run. Read
+so far: the three N-PORT filings and OpenFIGI's ticker answers (§2.1).
 
 **Caveat: chosen after seeing 2022+ results.**
 - The idea is `IMPROVEMENT_RESEARCH.md` §3.5, written before V3. But it
@@ -96,7 +97,14 @@ market's, its own earnings timing and jump, and its own scaled move
 Yahoo Finance has no data for delisted stocks. A stock in the 2021 list
 that was acquired or delisted by 2026 has no bars, and leaves the pool.
 - Those stocks are counted and listed in the ingestion record, by
-  reason: no data, ticker not found.
+  reason, each counted separately: no data on Yahoo; data, but the price
+  check of §2.1 fails. Both counts are split by the ticker's source
+  (OpenFIGI or set by hand), so wrong hand-set tickers cannot pass as
+  survivorship.
+- A hand-set ticker that fails the price check may be corrected once,
+  with a note, before the pool snapshot is frozen; the correction must
+  pass the same check. OpenFIGI tickers are not corrected. Nothing else
+  is retried.
 - A company that still trades under another ticker or identifier is
   kept, through the ticker rule of §2.1.
 - The survivors' 2016–2021 rows may be calmer than the lost stocks'.
@@ -153,7 +161,12 @@ before that are left out rather than refused.
 - **One model per horizon**, 20 per refit, as `xgboost-earn`.
 - **Weights:** every row weighs the same (D5). The five stocks are about
   1% of the rows.
-- **Refits:** every 20 origins (D6).
+- **Refits:** every 20 origins (D6). If D6's rule sets 60 for
+  `xgboost-earn-pool`, a third pooled model is also run,
+  `xgboost-earn-pool-d2`: the pooled rows with `xgboost-earn`'s tree
+  settings (depth 2, minimum child weight 100, 100 rounds), refit every 20
+  origins (about 3–4 hours). It is declared here and run only in that
+  case.
 - **Features of pool stocks** are computed once per stock on its full
   history and cut at each refit. A row's features use only sessions up to
   it, so this equals computing them on the cut history; a test checks it.
@@ -169,9 +182,12 @@ pooled inner split (§4, D3).
   dropout 0.1, then a 9-quantile head. The head outputs the lowest
   quantile and 8 non-negative increments (softplus), so the quantiles
   never cross.
-- **Input scaling:** each feature standardized by the mean and std of
-  the refit's own training rows, then clipped to ±10. Nothing from later
-  rows enters the scaling.
+- **Input scaling:** `scale` enters as ln σ_t, the other features as
+  they are: σ_t is the one input that is not a ratio, and across about
+  505 stocks it is skewed. Each input is then standardized by the mean and
+  std of the refit's own training rows, and clipped to ±10. Nothing from
+  later rows enters the scaling. The trees keep σ_t: a monotone transform
+  does not change their splits.
 - **Training:** Adam, learning rate 0.001, weight decay 0.00001, batch
   4,096, rows shuffled each epoch, a fixed number of epochs chosen on the
   inner split (§4). No early stopping on the training rows.
@@ -247,13 +263,19 @@ stock, all with the earnings-window split:
 - **Primary:** `xgboost-earn-pool` against `xgboost-earn` (run 26): the
   effect of the pooled rows. `mlp-earn-pool` against `xgboost-earn-pool`:
   the effect of the learner.
+- **If D6 sets 60 for `xgboost-earn-pool`:** the effect of the pooled rows
+  is `xgboost-earn-pool-d2` against `xgboost-earn` (both refit every 20),
+  with `xgboost-earn-pool` against `xgboost-earn` beside it, flagged as
+  mixing the pooled rows with fewer refits. The MLP is compared with the
+  pooled tree model that refits as often as it does, and the report says
+  which.
 - **Secondary:** each against `cc60-earn` (run 16).
 - **Also:** against naive, with `cc60-earn`, XGBoost V3, `xgboost-earn`;
   coverage and widths; feature-group gain for `xgboost-earn-pool`.
 - Reports mark the pooled models as trained on about 505 stocks, the
   others on five.
-- **Multiplicity:** four comparisons × 4 horizons × 2 windows, not
-  adjusted.
+- **Multiplicity:** four comparisons × 4 horizons × 2 windows, five
+  with `xgboost-earn-pool-d2`; not adjusted.
 - Commands, added with the code: `make pool-ingest`, `make pool-snapshot`,
   `make pool-validate` (both grids), `make pool-inner-check`,
   `make backtest-xgboost-earn-pool`, `make backtest-mlp-earn-pool`,
@@ -309,12 +331,12 @@ option was scored on any data.
 
 | # | Decision | Options | Chosen | Evidence |
 |---|---|---|---|---|
-| D1 | Source of the stock list | (A) N-PORT holdings of IVV, IJH and IJR dated 2021-12-31; (B) iShares' dated holdings files for the same funds and date; (C) today's S&P 1500 lists | **Chosen: A**, with B as a cross-check where they differ | A is a dated public filing made at the time. C selects on survival to 2026 and on later index joins. Wikipedia cannot rebuild 2021 membership (§2.1) |
+| D1 | Source of the stock list | (A) N-PORT holdings of IVV, IJH and IJR dated 2021-12-31; (B) iShares' dated holdings files for the same funds and date; (C) today's S&P 1500 lists | **Chosen: A**; B was to be a cross-check, but iShares' files could not be downloaded (§2.1) | A is a dated public filing made at the time. C selects on survival to 2026 and on later index joins. Wikipedia cannot rebuild 2021 membership (§2.1) |
 | D2 | Pool size | (A) all of the S&P 1500 (about 1,500); (B) 500 drawn at random, stratified by index; (C) 100, stratified | **Chosen: B** | B is 100 times today's rows at about 3–4 hours a backtest with today's settings. A triples every cost for a smaller relative step. C is 20 times, perhaps too little to change the trees |
 | D3 | Tree settings | (A) `xgboost-earn`'s; (B) chosen again by V1's grid on the pooled inner split, with minimum child weight 100 and 1,000 | **Chosen: B** | The reason for pooling is that today's trees are as simple as the grid allows. A keeps them; the inner check reports A anyway |
 | D4 | Rows the grids are scored on | (A) every validation row, pool and five; (B) the five stocks' only | **Chosen: A** | Grid entries scored on 5 stocks × 361 origins would pick on noise; the pool's validation rows are the same kind of data. The five's score is reported |
 | D5 | Row weights | (A) equal; (B) the five stocks' rows together weigh 50% | **Chosen: A** | The premise is that rows are alike across stocks; B brings back the small sample pooling avoids |
-| D6 | Refit frequency | (A) every 20 origins, as `xgboost-earn`; (B) every 20, but every 60 if a model's selected settings give an estimated backtest over 24 hours | **Chosen: B** | Keeps the comparison where it is cheap. Twenty new sessions add about 2% to a pooled table, so a longer gap costs little. The rule is fixed before the grids run, and applies to each model separately |
+| D6 | Refit frequency | (A) every 20 origins, as `xgboost-earn`; (B) every 20, but every 60 if a model's selected settings give an estimated backtest over 24 hours | **Chosen: B** | Keeps the comparison where it is cheap. Twenty new sessions add about 2% to a pooled table, so a longer gap costs little. The rule is fixed before the grids run, and applies to each model separately. If it sets 60 for `xgboost-earn-pool`, `xgboost-earn-pool-d2` (§3.1) keeps the comparison of the pooled rows at 20 refits |
 | D7 | Stocks failing a check | (A) dropped and listed; (B) repaired by hand | **Chosen: A** | 500 stocks are too many to repair by hand consistently |
 | D8 | Name of the tree model | `xgboost-earn-pool`, version 1 | **Chosen: `xgboost-earn-pool`** | A new name, as `XGBOOST_EARN_SPEC.md` §3.5 requires of a variant |
 | D9 | MLP inputs and target | (A) exactly `xgboost-earn-pool`'s (34 features, √V scaling, pinball loss); (B) the raw last 60 sessions (a sequence model) | **Chosen: A** | A isolates the learner. B is a different model family with its own pipeline; a later spec if pooling helps |
@@ -365,3 +387,4 @@ option was scored on any data.
 | 2026-12-18 | D9–D12 settled as recommended, before any fetch or code: the MLP takes `xgboost-earn-pool`'s inputs, target and loss; grid of width 64/256 × 2/3 layers × 5/10/20/40 epochs; one seed per fit; named `mlp-earn-pool`. | The user's answers. |
 | 2026-12-18 | §2.1 made concrete after checking the sources, before any price fetch: the three N-PORT filings (accession numbers), one unit per company, the draw from the 2021 list before any ticker lookup, tickers for the 500 only (OpenFIGI, else the 2021 ticker checked by hand), committed under `pool/`. No cross-check against iShares' own files. | The filings carry no tickers, and many 2021 ISINs no longer resolve though the company still trades. Drawing first keeps later survival out of the selection. |
 | 2026-12-18 | Tickers for the 500: 413 from OpenFIGI by ISIN, 87 set by hand with notes (OpenFIGI's other listings gave foreign or pre-2021 symbols). Added the price check against the filing's price on 2021-12-31, which accepts or rejects every ticker. | A wrong ticker, or one reused by another company (BBBY, SAIL), would otherwise bring the wrong stock's prices into the pool. |
+| 2026-12-18 | After the PR review, before any price fetch or code: the status names what has been read (filings, OpenFIGI); D1 records that there is no cross-check; lost stocks counted by reason and ticker source, with one correction allowed for a failing hand-set ticker; `xgboost-earn-pool-d2` declared (pooled rows, `xgboost-earn`'s settings, refit every 20), run only if D6 sets 60 for `xgboost-earn-pool`; the MLP takes ln σ_t for `scale`. | The review found that D6's 60-origin case would mix the pooled rows with fewer refits, that hand-set tickers could inflate the survivorship count, and that a raw, skewed σ_t would squeeze the five stocks' inputs in the MLP. |
