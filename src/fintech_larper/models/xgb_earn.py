@@ -16,6 +16,10 @@ Rows where `cc60-earn` refuses a forecast (fewer than 8 past earnings
 sessions or estimate errors, or fewer than 60 normal sessions) are left out
 of training (spec §3.4, D4). Every row's σᶜ², m and w are as of its own
 session, computed on the rows up to it only.
+
+`xgboost-earn-early` (docs/XGBOOST_EARN_EARLY_SPEC.md) also trains on the
+early rows that cannot hold a release, w(t,h) = 0 from at least one past
+estimate error, scaled by σᶜ·√h. Its forecasts are xgboost-earn's.
 """
 
 import math
@@ -48,11 +52,15 @@ W_COLUMNS: tuple[str, ...] = tuple(f"w{h}" for h in range(1, MAX_HORIZON + 1))
 # --- cc60-earn's quantities, as of every session -------------------------------
 
 
-def earnings_asof(history: pd.DataFrame) -> pd.DataFrame:
+def earnings_asof(history: pd.DataFrame, min_events: int = MIN_EVENTS) -> pd.DataFrame:
     """σᶜ² (`var_c`), m (`jump`) and w(t,h) (`w1` … `w20`) of every session
     t, each computed from the rows up to t only, as `cc60-earn` would
     compute them on `history.iloc[: t + 1]`. NaN where `cc60-earn` would
-    refuse the forecast."""
+    refuse the forecast. A `min_events` below cc60-earn's 8 relaxes its
+    minimum of past earnings sessions and estimate errors (xgboost-earn-early's
+    early rows); the values are otherwise the same."""
+    if min_events < 1:
+        raise ValueError("min_events must be at least 1")
     require_earnings_columns(history, NAME)
     n = len(history)
     terms = daily_terms(history)  # rows 1 … n−1
@@ -71,7 +79,7 @@ def earnings_asof(history: pd.DataFrame) -> pd.DataFrame:
     moves = terms.r[earn]
     events_seen = np.concatenate([[0], np.cumsum(earn)])
     by_count = np.full(len(moves) + 1, np.nan)
-    for k in range(MIN_EVENTS, len(moves) + 1):
+    for k in range(min_events, len(moves) + 1):
         by_count[k] = np.mean(moves[:k] ** 2)  # as jump_variance on k moves
     jump = by_count[events_seen]
 
@@ -94,7 +102,7 @@ def earnings_asof(history: pd.DataFrame) -> pd.DataFrame:
     counts[none_after, 0] = 1
     total[none_after] = 1
     w = np.cumsum(counts / total[:, None], axis=1)
-    w[(n_errors < MIN_EVENTS) | (last < 0)] = np.nan
+    w[(n_errors < min_events) | (last < 0)] = np.nan
 
     table = pd.DataFrame(w, index=history.index, columns=list(W_COLUMNS))
     table.insert(0, "jump", jump)
@@ -154,27 +162,71 @@ def earn_examples(
     return table
 
 
+def add_early_quiet(
+    table: pd.DataFrame, frame: pd.DataFrame, horizon: int, early: pd.DataFrame
+) -> pd.DataFrame:
+    """`earn_examples`' table with xgboost-earn-early's early quiet rows
+    (XGBOOST_EARN_EARLY_SPEC.md §3.1): rows `cc60-earn` refuses, but where
+    60 normal sessions, one past earnings session and one past estimate
+    error exist and, from those errors, w(t,h) = 0. On them `earn_w` = 0,
+    `earn_size` comes from the moves available and `y` is scaled by
+    σᶜ·√h, V(t,h) at w = 0. `early` is `earnings_asof` with the relaxed
+    minimum; `quiet` marks the rows."""
+    a = early.reindex(table.index)
+    var_c, jump, w = (
+        a["var_c"].to_numpy(),
+        a["jump"].to_numpy(),
+        a[f"w{horizon}"].to_numpy(),
+    )
+    quiet = ~table["usable"].to_numpy() & np.isfinite(var_c) & np.isfinite(jump)
+    quiet &= w == 0  # NaN compares False
+    log_c = pd.Series(100 * np.log(frame["close"].to_numpy(dtype=float)), frame.index)
+    move = (log_c.shift(-horizon) - log_c).reindex(table.index).to_numpy()
+    table = table.copy()
+    table["quiet"] = quiet
+    table.loc[quiet, "earn_w"] = 0.0
+    table.loc[quiet, "earn_size"] = jump_size(var_c[quiet], jump[quiet])
+    table.loc[quiet, "y"] = move[quiet] / np.sqrt(
+        window_variance(var_c[quiet], jump[quiet], 0.0, horizon)
+    )
+    return table
+
+
 def earn_rows(
     histories: Mapping[str, pd.DataFrame],
     horizon: int,
     asof: Mapping[str, pd.DataFrame],
     target: str = "earn",
+    early: Mapping[str, pd.DataFrame] | None = None,
 ) -> xgb.Rows:
     """Every stock's usable examples with a known target, in ticker order.
     `target="earn"`: V3's features plus the jump features, `y` scaled by
     √V(t,h) (xgboost-earn). `target="sigma"`: V3's features and target on
-    the same rows (the inner check's row-loss control, spec §3.6)."""
+    the same rows (the inner check's row-loss control, spec §3.6). With
+    `early` (`earnings_asof` with a relaxed minimum), the early quiet rows
+    of `add_early_quiet` are kept too (xgboost-earn-early), and the rows of
+    each part are counted."""
     if target not in ("earn", "sigma"):
         raise ValueError(f"unknown target {target!r}")
+    if early is not None and target != "earn":
+        raise ValueError("early rows need the earn target")
     names = xgb._shared_features(histories)
     if target == "earn":
         names += JUMP_FEATURES
     xs, ys, tickers, origins, dropped = [], [], [], [], {}
+    parts: dict[str, dict[str, int]] = {"cc60-earn": {}, "early_quiet": {}}
     for ticker in sorted(histories):
-        table = earn_examples(histories[ticker], horizon, asof[ticker])
+        frame = histories[ticker]
+        table = earn_examples(frame, horizon, asof[ticker])
         table = table[table["y_sigma"].notna()]
-        dropped[ticker] = int((~table["usable"]).sum())
-        table = table[table["usable"]]
+        keep = table["usable"].to_numpy()
+        if early is not None:
+            table = add_early_quiet(table, frame, horizon, early[ticker])
+            parts["cc60-earn"][ticker] = int(keep.sum())
+            parts["early_quiet"][ticker] = int(table["quiet"].sum())
+            keep = keep | table["quiet"].to_numpy()
+        dropped[ticker] = int((~keep).sum())
+        table = table[keep]
         xs.append(table[list(names)].to_numpy())
         ys.append(table["y" if target == "earn" else "y_sigma"].to_numpy())
         tickers.append(np.full(len(table), ticker))
@@ -186,14 +238,17 @@ def earn_rows(
         origin=pd.DatetimeIndex(np.concatenate(origins)),
         features=names,
         dropped=dropped,
+        parts=parts if early is not None else None,
     )
     if not len(rows):
         raise ValueError(f"no usable example for horizon {horizon}")
     return rows
 
 
-def _asof_tables(histories: Mapping[str, pd.DataFrame]) -> dict[str, pd.DataFrame]:
-    return {t: earnings_asof(f) for t, f in histories.items()}
+def _asof_tables(
+    histories: Mapping[str, pd.DataFrame], min_events: int = MIN_EVENTS
+) -> dict[str, pd.DataFrame]:
+    return {t: earnings_asof(f, min_events) for t, f in histories.items()}
 
 
 # --- The model ---------------------------------------------------------------------
@@ -271,6 +326,42 @@ class XGBoostEarnForecaster(xgb.XGBoostForecaster):
         return out
 
 
+EARLY_NAME = "xgboost-earn-early"
+EARLY_MIN_EVENTS = 1
+
+
+class XGBoostEarnEarlyForecaster(XGBoostEarnForecaster):
+    """xgboost-earn plus the early training rows that cannot hold a release
+    (XGBOOST_EARN_EARLY_SPEC.md). Forecasts as xgboost-earn: every backtest
+    origin has cc60-earn's minimum, so only the training rows differ."""
+
+    name = EARLY_NAME
+    version = "1"
+
+    def config(self) -> dict[str, Any]:
+        return super().config() | {
+            "training_rows": "xgboost-earn's (cc60-earn's minimum) plus early quiet "
+            f"rows: {WINDOW} normal sessions, at least {EARLY_MIN_EVENTS} past "
+            "earnings session and estimate error, and w[t,h] = 0 from those "
+            "errors; on them earn_w = 0, earn_size from the moves available, "
+            "scale sigma_c*sqrt(h)",
+            "early_min_events": EARLY_MIN_EVENTS,
+        }
+
+    def cache_spec(self) -> dict[str, Any]:
+        return super().cache_spec() | {
+            "rows": "cc60-earn's plus early quiet rows (w[t,h] = 0)",
+            "early_min_events": EARLY_MIN_EVENTS,
+        }
+
+    def row_source(
+        self, histories: Mapping[str, pd.DataFrame]
+    ) -> Callable[[int], xgb.Rows]:
+        asof = _asof_tables(histories)
+        early = _asof_tables(histories, EARLY_MIN_EVENTS)
+        return lambda h: earn_rows(histories, h, asof, early=early)
+
+
 # --- Inner check models (spec §3.6): one fit, no refit, not in MODELS ------------
 
 INNER_MODELS_DIR = xgb.MODELS_DIR / "inner-check"
@@ -278,6 +369,16 @@ INNER_MODELS_DIR = xgb.MODELS_DIR / "inner-check"
 
 class XGBoostEarnInner(XGBoostEarnForecaster):
     """xgboost-earn fit once at the start of the inner validation period."""
+
+    refit_every = None
+
+    def __init__(self, models_dir: Path = INNER_MODELS_DIR, **kwargs) -> None:
+        super().__init__(models_dir=models_dir, **kwargs)
+
+
+class XGBoostEarnEarlyInner(XGBoostEarnEarlyForecaster):
+    """xgboost-earn-early fit once at the start of the inner validation
+    period (XGBOOST_EARN_EARLY_SPEC.md §4)."""
 
     refit_every = None
 
@@ -311,6 +412,7 @@ class XGBoostV3RowsInner(XGBoostV3Inner):
 
 
 INNER_MODELS = (XGBoostEarnInner, XGBoostV3Inner, XGBoostV3RowsInner)
+EARLY_INNER_MODELS = (XGBoostEarnEarlyInner, XGBoostEarnInner)
 
 
 def leaf_cover(booster, rows: xgb.Rows, mask: np.ndarray) -> dict[str, Any]:

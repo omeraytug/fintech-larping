@@ -334,6 +334,9 @@ class Rows:
     # Rows with a known target left out by a model's own row rule, per stock
     # (None: the model has no such rule).
     dropped: Mapping[str, int] | None = None
+    # Rows kept under each part of a model's row rule, per part and stock
+    # (None: the rule has one part).
+    parts: Mapping[str, Mapping[str, int]] | None = None
 
     def __len__(self) -> int:
         return len(self.y)
@@ -539,6 +542,7 @@ class XGBoostForecaster(Forecaster):
         files: dict[str, str] = {}
         rows_per_horizon: dict[str, dict[str, int]] = {}
         dropped_per_horizon: dict[str, dict[str, int]] = {}
+        parts_per_horizon: dict[str, dict[str, dict[str, int]]] = {}
         directory.mkdir(parents=True, exist_ok=True)
         source = self.row_source(histories)
         for h, name in enumerate(BOOSTER_FILES, start=1):
@@ -551,6 +555,8 @@ class XGBoostForecaster(Forecaster):
             rows_per_horizon[str(h)] = rows.counts()
             if rows.dropped is not None:
                 dropped_per_horizon[str(h)] = dict(rows.dropped)
+            if rows.parts is not None:
+                parts_per_horizon[str(h)] = {k: dict(v) for k, v in rows.parts.items()}
         seconds = time.perf_counter() - t0
         record = {
             "model": self.name,
@@ -563,6 +569,7 @@ class XGBoostForecaster(Forecaster):
             "xgboost": xgboost_version(),
             "rows": rows_per_horizon,
             **({"rows_dropped": dropped_per_horizon} if dropped_per_horizon else {}),
+            **({"rows_by_part": parts_per_horizon} if parts_per_horizon else {}),
             "files": files,
             "train_seconds": seconds,
         }
