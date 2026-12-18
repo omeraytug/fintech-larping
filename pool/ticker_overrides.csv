@@ -1,0 +1,88 @@
+isin,ticker,note
+BMG475671050,INFO,2021 ticker; merged into S&P Global (2022): expected not on Yahoo
+GB00BYT5JK65,MIME,2021 ticker; taken private (2022): expected not on Yahoo
+JE00BJ1F3079,AMCR,still trades under its 2021 ticker; ISIN not found by OpenFIGI
+KYG8232Y1017,PENG,renamed Penguin Solutions (2024); expected to trade as PENG
+US0036541003,ABMD,2021 ticker; acquired by Johnson & Johnson (2022): expected not on Yahoo
+US0078001056,AJRD,2021 ticker; acquired by L3Harris (2023): expected not on Yahoo
+US0144911049,ALEX,2021 ticker; expected to still trade
+US0171751003,Y,2021 ticker; acquired by Berkshire Hathaway (2022): expected not on Yahoo
+US01748H1077,ABTX,2021 ticker; merged into CBTX as Stellar Bancorp (2022): expected not on Yahoo
+US0234361089,AMED,2021 ticker; acquired by UnitedHealth (2025): expected not on Yahoo
+US0256762065,AEL,2021 ticker; acquired by Brookfield (2024): expected not on Yahoo
+US03762U1051,ARI,2021 ticker; expected to still trade
+US0404131064,ANET,still trades under its 2021 ticker; stock split (2024) changed its CUSIP
+US0423155078,ARR,still trades under its 2021 ticker; reverse split (2023) changed its CUSIP
+US0491642056,AAWW,2021 ticker; taken private (2023): expected not on Yahoo
+US05350V1061,AVNS,still trades under its 2021 ticker
+US05368M1062,CDMO,2021 ticker; taken private (2025): expected not on Yahoo
+US0758961009,BBBY,2021 ticker; bankrupt (2023); BBBY now belongs to another company: the price check should reject it
+US09073M1045,TECH,still trades under its 2021 ticker; stock split (2022) changed its CUSIP
+US0952291005,BCOR,2021 ticker; renamed Avantax and taken private (2023): expected not on Yahoo
+US1013881065,EPAY,2021 ticker; taken private (2022): expected not on Yahoo
+US1255818015,CIT,2021 ticker; acquired by First Citizens (2022): expected not on Yahoo
+US12571T1007,CCMP,2021 ticker; acquired by Entegris (2022): expected not on Yahoo
+US1270971039,CTRA,still trades under its 2021 ticker
+US1282461052,CVGW,2021 ticker; expected to still trade
+US17888H1032,CIVI,2021 ticker; expected to still trade
+US2053061030,TBRG,renamed TruBridge (2024); expected to trade as TBRG
+US2090341072,CNSL,2021 ticker; taken private (2025): expected not on Yahoo
+US2274831047,CCRN,2021 ticker; expected to still trade
+US2321091082,CUTR,2021 ticker; bankrupt (2025): expected not on Yahoo
+US2547091080,DFS,2021 ticker; acquired by Capital One (2025): expected not on Yahoo
+US25470F3029,WBD,class C shares; Discovery became Warner Bros. Discovery (2022); Yahoo's WBD history before 2022 is the class A price: the price check decides
+US26614N1028,DD,still trades under its 2021 ticker
+US2855121099,EA,2021 ticker; take-private agreed (2025): Yahoo decides
+US36251C1036,GMS,2021 ticker; acquired by Home Depot (2025): expected not on Yahoo
+US3952591044,GHL,2021 ticker; acquired by Mizuho (2023): expected not on Yahoo
+US4016171054,GES,2021 ticker; take-private agreed (2025): Yahoo decides
+US41043F2083,HNGR,2021 ticker; taken private (2022): expected not on Yahoo
+US4219461047,HR,2021 ticker; merged with Healthcare Trust of America (2022) whose shares took the HR ticker: the price check decides
+US4278255009,HT,2021 ticker; taken private (2023): expected not on Yahoo
+US42809H1077,HES,2021 ticker; acquired by Chevron (2025): expected not on Yahoo
+US4285671016,HIBB,2021 ticker; acquired by JD Sports (2024): expected not on Yahoo
+US4492531037,IAA,2021 ticker; acquired by Ritchie Bros (2023): expected not on Yahoo
+US45384B1061,IBTX,2021 ticker; merged into SouthState (2025): expected not on Yahoo
+US45826H1095,ITGR,still trades under its 2021 ticker
+US50187A1079,LHCG,2021 ticker; acquired by UnitedHealth (2023): expected not on Yahoo
+US5128071082,LRCX,still trades under its 2021 ticker; stock split (2024) changed its CUSIP
+US5246601075,LEG,still trades under its 2021 ticker
+US53223X1072,LSI,2021 ticker; acquired by Extra Space Storage (2023): expected not on Yahoo
+US5645631046,MANT,2021 ticker; taken private (2022): expected not on Yahoo
+US5658491064,MRO,2021 ticker; acquired by ConocoPhillips (2024): expected not on Yahoo
+US59001K1007,MTOR,2021 ticker; acquired by Cummins (2022): expected not on Yahoo
+US60783X1046,MODV,2021 ticker; bankrupt (2025): expected not on Yahoo
+US65343C1027,NXGN,2021 ticker; taken private (2023): expected not on Yahoo
+US6556641008,JWN,2021 ticker; taken private (2025): expected not on Yahoo
+US6680743050,NWE,new holding company with the same ticker (2023); expected to trade as NWE
+US69478X1054,PPBI,2021 ticker; acquired by Columbia Banking (2025): expected not on Yahoo
+US6952631033,PACW,2021 ticker; merged into Banc of California (2023): expected not on Yahoo
+US7240781002,PIPR,still trades under its 2021 ticker
+US74736K1016,QRVO,2021 ticker; merger with Skyworks agreed (2025): Yahoo decides
+US7493971052,RCM,2021 ticker; new holding company (2022) then taken private (2024): expected not on Yahoo
+US74971D1019,RPT,2021 ticker; acquired by Kimco (2024): expected not on Yahoo
+US75574U1016,RC,still trades under its 2021 ticker
+US75972A3014,REGI,2021 ticker; acquired by Chevron (2022): expected not on Yahoo
+US7833321091,RUTH,2021 ticker; acquired by Darden (2023): expected not on Yahoo
+US78645L1008,SAFE,2021 ticker; merged with iStar (2023) whose shares took the SAFE ticker: the price check decides
+US78781P1057,SAIL,2021 ticker; taken private (2022); SAIL now belongs to the 2025 re-listing: the price check should reject it
+US81211K1007,SEE,2021 ticker; take-private agreed (2025): Yahoo decides
+US8163073005,SLQT,still trades under its 2021 ticker
+US81761L1026,SVC,still trades under its 2021 ticker
+US83125X1037,SNBR,still trades under its 2021 ticker
+US8385181081,SJI,2021 ticker; taken private (2023): expected not on Yahoo
+US8472151005,SPTN,2021 ticker; acquired by C&S Wholesale (2025): expected not on Yahoo
+US84860W3007,SRC,2021 ticker; acquired by Realty Income (2024): expected not on Yahoo
+US8688731004,SRDX,2021 ticker; take-private agreed (2024): Yahoo decides
+US87161C5013,SNV,2021 ticker; merger with Pinnacle agreed (2025): Yahoo decides
+US87166B1026,SYNH,2021 ticker; taken private (2023): expected not on Yahoo
+US8733791011,TRHC,2021 ticker; taken private (2023): expected not on Yahoo
+US87874R1005,TTGT,2021 ticker; combined with Informa Tech under a new holding company (2024): the price check decides
+US88870R1023,TVTY,2021 ticker; taken private (2022): expected not on Yahoo
+US89055F1030,BLD,still trades under its 2021 ticker
+US9042141039,UMPQ,2021 ticker; merged into Columbia Banking (2023): expected not on Yahoo
+US92240M1080,VGR,2021 ticker; acquired by Japan Tobacco (2024): expected not on Yahoo
+US92556H2067,PSKY,class B shares; ViacomCBS became Paramount Global (2022) then Paramount Skydance (2025): the price check decides
+US96145D1054,WRK,2021 ticker; combined into Smurfit Westrock (2024): expected not on Yahoo
+US9660842041,WSR,still trades under its 2021 ticker
+US98390M1036,ADEA,renamed Adeia (2022) after spinning off Xperi Inc; expected to trade as ADEA

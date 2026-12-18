@@ -9,7 +9,7 @@
 	backtest-timesfm-v3 backtest-combo backtest-aci report-combo \
 	xgboost-earn-inner-check backtest-xgboost-earn xgboost-gain-earn report-xgboost-earn \
 	xgboost-earn-early-inner-check backtest-xgboost-earn-early xgboost-gain-earn-early \
-	report-xgboost-earn-early \
+	report-xgboost-earn-early pool-draw pool-tickers pool-ingest pool-snapshot \
 	notebooks-strip notebooks-run
 
 # Unit tests: no database, MLflow server, torch or checkpoint needed.
@@ -351,3 +351,25 @@ notebooks-run:
 	for nb in notebooks/*.ipynb; do \
 		uv run jupyter nbconvert --to notebook --execute "$$nb" --output-dir data/notebook-runs || exit 1; \
 	done
+
+# --- The pool of training stocks (docs/POOL_SPEC.md) ---------------------------
+# The companies of the committed 2021-12-31 N-PORT filings (pool/nport/) and
+# the fixed-seed draw of 500; no network. Never overwrites a different draw.
+pool-draw:
+	uv run fintech-larper pool-draw
+
+# A ticker for each drawn company: OpenFIGI's answers (fetched once, saved to
+# pool/openfigi.json) and the hand-set pool/ticker_overrides.csv.
+pool-tickers:
+	uv run fintech-larper pool-tickers
+
+# Yahoo bars and earnings for the 500 drawn companies, one at a time, into the
+# pool tables (about 1,000 requests, ~30 minutes). Resumes where a run
+# stopped; refuses once the pool snapshot exists. LIMIT=10 tries ten.
+pool-ingest:
+	uv run fintech-larper pool-ingest $(if $(LIMIT),--limit $(LIMIT))
+
+# Freezes the pool once every company is decided: the two pool snapshots and
+# pool/ingest_record.csv. Never overwrites either.
+pool-snapshot:
+	uv run fintech-larper pool-snapshot

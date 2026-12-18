@@ -755,6 +755,221 @@ def _earn_inner_check(
     return 0
 
 
+POOL_COLUMNS = (
+    "isin",
+    "cusip",
+    "name",
+    "title",
+    "stratum",
+    "fund",
+    "accession",
+    "country",
+    "balance",
+    "value_usd",
+    "pct",
+    "price_usd",
+)
+
+
+def _write_once(path: Path, table) -> bool:
+    """Write `table` as CSV unless `path` holds different content: the
+    committed list and draw are never overwritten. True if written."""
+    text = table.to_csv(index=False)
+    if path.exists():
+        if path.read_text(encoding="utf-8") != text:
+            raise RuntimeError(
+                f"{path} exists with different content; committed files are "
+                "never overwritten. Move it away only if the spec changes"
+            )
+        return False
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8")
+    return True
+
+
+def cmd_pool_draw(args: argparse.Namespace) -> int:
+    """POOL_SPEC.md §2.1: the companies of the committed N-PORT filings of
+    2021-12-31 and the fixed-seed draw of the pool. No network."""
+    from fintech_larper.data import pool
+
+    positions = pool.read_filings()
+    table = pool.companies(positions)
+    sample = pool.draw(table)
+    columns = list(POOL_COLUMNS)
+    for path, frame in ((pool.COMPANIES_PATH, table), (pool.SAMPLE_PATH, sample)):
+        written = _write_once(path, frame[columns])
+        print(f"{path}: {len(frame)} rows ({'written' if written else 'unchanged'})")
+    print(
+        "positions",
+        len(positions),
+        "| companies by stratum",
+        table["stratum"].value_counts().to_dict(),
+        "| drawn",
+        sample["stratum"].value_counts().to_dict(),
+        f"| seed {pool.SEED}",
+    )
+    return 0
+
+
+def cmd_pool_tickers(args: argparse.Namespace) -> int:
+    """POOL_SPEC.md §2.1: a ticker for each drawn company. OpenFIGI's answers
+    are fetched once and saved; hand-set tickers come from the overrides
+    file. Writes the tickers with their source."""
+    import json
+
+    import pandas as pd
+
+    from fintech_larper.data import pool
+
+    sample = pd.read_csv(pool.SAMPLE_PATH, dtype=str)
+    if pool.OPENFIGI_PATH.exists():
+        answers = json.loads(pool.OPENFIGI_PATH.read_text(encoding="utf-8"))
+        print(f"OpenFIGI answers read from {pool.OPENFIGI_PATH}")
+    else:
+        print(f"Asking OpenFIGI for {len(sample)} companies (about 2 minutes)")
+        answers = pool.openfigi_lookup(sample)
+        pool.OPENFIGI_PATH.write_text(
+            json.dumps(answers, indent=1, sort_keys=True), encoding="utf-8"
+        )
+    overrides = (
+        pd.read_csv(pool.OVERRIDES_PATH, dtype=str, keep_default_na=False)
+        if pool.OVERRIDES_PATH.exists()
+        else pd.DataFrame(columns=["isin", "ticker", "note"])
+    )
+    tickers = pool.resolve_tickers(sample, answers, overrides)
+    tickers.to_csv(pool.TICKERS_PATH, index=False)
+    print(tickers["source"].value_counts().to_string())
+    for source in ("openfigi-listings", "unresolved"):
+        rows = tickers[tickers["source"] == source]
+        if len(rows):
+            print(f"\n{source}:")
+            print(rows[["isin", "name", "ticker"]].to_string(index=False))
+    print(f"wrote {pool.TICKERS_PATH}")
+    return 0
+
+
+POOL_SNAPSHOT_DIR = Path("data/snapshots")
+POOL_RECORD_PATH = Path("pool/ingest_record.csv")
+POOL_RECORD_COLUMNS = [
+    "isin",
+    "ticker",
+    "source",
+    "stratum",
+    "status",
+    "detail",
+    "filing_price",
+    "yahoo_price",
+    "first_bar",
+    "bars",
+    "events",
+]
+
+
+def _pool_snapshot_paths() -> dict[str, Path]:
+    from fintech_larper.config import EARNINGS_START, EVAL_END, HISTORY_START
+
+    return {
+        dataset: POOL_SNAPSHOT_DIR
+        / f"{dataset}_{start:%Y%m%d}_{EVAL_END:%Y%m%d}.parquet"
+        for dataset, start in (
+            ("pool_bars", HISTORY_START),
+            ("pool_earnings", EARNINGS_START),
+        )
+    }
+
+
+def _pool_counts(attempts) -> str:
+    import pandas as pd
+
+    source = attempts["source"].where(attempts["source"] == "override", "openfigi")
+    table = pd.crosstab(attempts["status"], source, margins=True, margins_name="all")
+    return table.to_string()
+
+
+def cmd_pool_ingest(args: argparse.Namespace) -> int:
+    """POOL_SPEC.md §2.2–2.3: Yahoo bars and earnings for the drawn
+    companies, one at a time; resumes where a run stopped."""
+    import logging
+
+    import pandas as pd
+
+    from fintech_larper.data import pool
+    from fintech_larper.data.db import get_engine, init_db
+    from fintech_larper.data.pool_ingest import PAUSE, ingest_pool, load_attempts
+
+    frozen = [p for p in _pool_snapshot_paths().values() if p.exists()]
+    if frozen:
+        print(
+            f"the pool snapshot is frozen ({frozen[0]}); nothing is fetched",
+            file=sys.stderr,
+        )
+        return 1
+    logging.basicConfig(level=logging.INFO, format="%(message)s")
+    tickers = pd.read_csv(pool.TICKERS_PATH, dtype=str, keep_default_na=False)
+    sample = pd.read_csv(pool.SAMPLE_PATH, dtype=str)
+    prices = sample.set_index("isin")["price_usd"].astype(float)
+    engine = get_engine()
+    init_db(engine)  # creates the pool tables if missing
+    new = ingest_pool(
+        engine,
+        tickers,
+        prices,
+        limit=args.limit,
+        pause=PAUSE if args.pause is None else args.pause,
+    )
+    print(f"\nthis run: {len(new)} companies")
+    attempts = load_attempts(engine)
+    if len(attempts):
+        print(
+            f"all runs: {attempts['isin'].nunique()} of {len(tickers)} companies tried"
+        )
+        print(_pool_counts(attempts))
+        lost = attempts[attempts["status"] != "kept"]
+        if len(lost) and args.show_lost:
+            print(
+                lost[["isin", "ticker", "source", "status", "detail"]].to_string(
+                    index=False
+                )
+            )
+    return 0
+
+
+def cmd_pool_snapshot(args: argparse.Namespace) -> int:
+    """Freeze the pool once every drawn company is decided: the two
+    snapshots and the committed ingestion record (POOL_SPEC.md §2.2)."""
+    import pandas as pd
+
+    from fintech_larper.data import pool
+    from fintech_larper.data.db import get_engine
+    from fintech_larper.data.pool_ingest import load_attempts
+    from fintech_larper.data.snapshot import SnapshotMismatchError, export_snapshot
+
+    engine = get_engine()
+    attempts = load_attempts(engine)
+    tickers = pd.read_csv(pool.TICKERS_PATH, dtype=str, keep_default_na=False)
+    untried = set(tickers["isin"]) - set(attempts["isin"])
+    if untried:
+        print(
+            f"{len(untried)} drawn companies not yet tried: run pool-ingest",
+            file=sys.stderr,
+        )
+        return 1
+    record = attempts[POOL_RECORD_COLUMNS].sort_values(["isin", "ticker"])
+    record["first_bar"] = pd.to_datetime(record["first_bar"]).dt.strftime("%Y-%m-%d")
+    try:
+        _write_once(POOL_RECORD_PATH, record)
+        for dataset, path in _pool_snapshot_paths().items():
+            start, end = (pd.Timestamp(x).date() for x in path.stem.split("_")[-2:])
+            info = export_snapshot(engine, path.parent, start, end, dataset)
+            action = "Wrote" if info.written else "Unchanged:"
+            print(f"{action} {info.rows} rows in {info.path}\nsha256: {info.sha256}")
+    except (RuntimeError, SnapshotMismatchError) as exc:
+        print(exc, file=sys.stderr)
+        return 1
+    print(f"record: {POOL_RECORD_PATH}\n{_pool_counts(attempts)}")
+    return 0
+
+
 def cmd_xgboost_gain(args: argparse.Namespace) -> int:
     """V3 spec §4's feature-group diagnostic: the share of XGBoost's total
     gain from the OHLC, volume, market and earnings features, at each refit
@@ -994,6 +1209,36 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p.add_argument("--no-track", action="store_true", help="skip MLflow logging")
     p.set_defaults(func=cmd_xgboost_earn_inner_check)
+
+    p = sub.add_parser(
+        "pool-draw",
+        help="the pool's companies from the committed 2021-12-31 N-PORT filings "
+        "and the fixed-seed draw (POOL_SPEC.md §2.1)",
+    )
+    p.set_defaults(func=cmd_pool_draw)
+
+    p = sub.add_parser(
+        "pool-tickers",
+        help="a ticker for each drawn company, from OpenFIGI and hand-set "
+        "overrides (POOL_SPEC.md §2.1)",
+    )
+    p.set_defaults(func=cmd_pool_tickers)
+
+    p = sub.add_parser(
+        "pool-ingest",
+        help="Yahoo bars and earnings for the drawn companies, resumable "
+        "(POOL_SPEC.md §2.3)",
+    )
+    p.add_argument("--limit", type=int, help="try at most this many companies")
+    p.add_argument("--pause", type=float, help="seconds between companies")
+    p.add_argument("--show-lost", action="store_true", help="list every lost company")
+    p.set_defaults(func=cmd_pool_ingest)
+
+    p = sub.add_parser(
+        "pool-snapshot",
+        help="freeze the pool snapshots and the ingestion record",
+    )
+    p.set_defaults(func=cmd_pool_snapshot)
 
     p = sub.add_parser(
         "xgboost-earn-early-inner-check",

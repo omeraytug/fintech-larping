@@ -30,6 +30,8 @@ make report-baselines    # metrics from stored forecasts + snapshot actuals
 | `daily_bars` | One row per (ticker, session_date): OHLC, `adj_close`, volume, dividends, splits |
 | `market_bars` | One row per (symbol, session_date) for `^GSPC` (S&P 500) and `^VIX`: OHLC only (Yahoo reports no VIX volume) |
 | `earnings_events` | One row per (ticker, session_date) of a past earnings release: `release_time` and the session that first reflects it (below) |
+| `pool_daily_bars`, `pool_earnings_events` | The same columns for the pool of training stocks (`POOL_SPEC.md`), in tables of their own so the five stocks' tables and snapshots never change; no foreign key to `tickers` |
+| `pool_attempts` | One row per pool company and ticker tried: `kept` or why it was lost (`no_data`, `price_check`, `bars`, `earnings`), the filing's price and Yahoo's, first bar, row counts. The ingestion record of `POOL_SPEC.md` §2.2, exported to `pool/ingest_record.csv` |
 | `ingestion_runs` | Audit log: when, what range, which symbols (stocks and market series; the column is named `tickers`), how many rows, status, yfinance version, error |
 | `forecasts` | Raw model forecasts: median `point` + 9 `quantiles` per (model, version, input version, ticker, origin, horizon) |
 | `backtest_runs` | One row per backtest run: model, config, snapshot hash, git SHA, hardware, timing, fits, crossed quantiles |
@@ -131,3 +133,28 @@ On 2026-12-09 a fresh ingest gave bars that differ from the frozen file in
 `adj_close` only (7,949 rows of FDS, JJSF, NVDA and XOM, relative change
 < 1e-6, from Yahoo re-applying dividend adjustments); `close`, the target, is
 unchanged. The bars export was refused and the frozen file kept.
+
+## The pool of training stocks
+
+`make pool-ingest` fills the pool tables for the 500 companies of
+`pool/tickers.csv` (`POOL_SPEC.md` §2). It differs from `make ingest` in
+three ways:
+
+- **Per company, resumable.** Each company is fetched, decided and written
+  in its own transaction, with a pause between companies; a run stopped by a
+  rate limit keeps what it decided, and the next run starts from there.
+- **A price check first.** History is fetched from 2014 to the day of the
+  run in one request. Yahoo's 2021-12-31 close, multiplied back by every
+  later split, must be within 1% of the filing's price (position value ÷
+  shares held), or the ticker is rejected.
+- **Empty answers asked twice.** A throttled Yahoo often returns an empty
+  table instead of an error, so an empty history or earnings answer is asked
+  again after 30 seconds; only two empty answers count as no data.
+- **Lost, not failed.** A company that fails any check is recorded in
+  `pool_attempts` and left out; the run goes on. The bar and earnings checks
+  are those above, from the stock's first bar if it listed after 2016 (bars)
+  or 2014 (earnings).
+
+`make pool-snapshot` refuses until every company is decided, then writes
+`pool_bars_20160101_20261002.parquet`, `pool_earnings_20140101_20261002.parquet`
+and `pool/ingest_record.csv`; after that `pool-ingest` fetches nothing.
