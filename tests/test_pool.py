@@ -219,7 +219,7 @@ def test_lookup_asks_by_cusip_only_where_the_isin_finds_nothing() -> None:
         return [
             {"data": [{"ticker": "AAA"}]}
             if j["idValue"] in ("I1", "C2")
-            else {"warning": "x"}
+            else {"warning": pool.NO_MATCH}
             for j in jobs
         ]
 
@@ -238,7 +238,9 @@ def test_lookup_retries_a_refused_batch() -> None:
     def post(jobs):
         attempts.append(jobs)
         if len(attempts) == 1:
-            raise RuntimeError("OpenFIGI answered {'error': 'Too Many Requests'}")
+            raise pool.OpenFigiRefusal(
+                "OpenFIGI answered {'error': 'Too Many Requests'}"
+            )
         return [{"data": [{"ticker": "AAA"}]}]
 
     out = pool.openfigi_lookup(sample, post=post, pause=0, retry_pause=0)
@@ -255,3 +257,35 @@ def test_the_committed_draw_is_never_overwritten(tmp_path) -> None:
     with pytest.raises(RuntimeError, match="different content"):
         _write_once(path, pd.DataFrame({"isin": ["A", "C"]}))
     assert path.read_text() == table.to_csv(index=False)
+
+
+def test_lookup_retries_a_failed_job_and_never_stores_it_as_no_match() -> None:
+    sample = sample_of(("I1", "C1"))
+    answers = iter([[{"error": "Internal error"}], [{"data": [{"ticker": "AAA"}]}]])
+    out = pool.openfigi_lookup(
+        sample, post=lambda jobs: next(answers), pause=0, retry_pause=0
+    )
+    assert out["I1"]["isin"] == [{"ticker": "AAA"}]
+
+
+def test_lookup_fails_at_once_on_a_bug() -> None:
+    calls = []
+
+    def post(jobs):
+        calls.append(jobs)
+        raise KeyError("not a network error")
+
+    with pytest.raises(KeyError):
+        pool.openfigi_lookup(sample_of(("I1", "C1")), post=post, pause=0, retry_pause=0)
+    assert len(calls) == 1
+
+
+def test_resolve_refuses_repeated_overrides_and_shared_tickers() -> None:
+    sample = sample_of(("I1", "C1"), ("I2", "C2"))
+    answers = {"I1": {"isin": [{"ticker": "AAA"}]}, "I2": {"isin": [{"ticker": "AAA"}]}}
+    none = pd.DataFrame(columns=["isin", "ticker", "note"])
+    with pytest.raises(ValueError, match="more than one company"):
+        pool.resolve_tickers(sample, answers, none)
+    twice = pd.DataFrame([{"isin": "I1", "ticker": "X", "note": ""}] * 2)
+    with pytest.raises(ValueError, match="more than once"):
+        pool.resolve_tickers(sample, answers, twice)

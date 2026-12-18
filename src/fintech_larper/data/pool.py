@@ -196,6 +196,15 @@ OPENFIGI_PAUSE = 2.6  # seconds: under 25 requests a minute
 _LISTING_SUFFIX = ("USD", "EUR", "CHF", "GBP")
 
 
+class OpenFigiRefusal(RuntimeError):
+    """OpenFIGI answered, but not with one result per job: retried."""
+
+
+# OpenFIGI's per-job answer when an identifier matches nothing. Any other
+# per-job warning or error is a failed lookup, never stored as "no match".
+NO_MATCH = "No identifier found."
+
+
 def _post_openfigi(jobs: list[dict]) -> list[dict]:
     import json
     import urllib.request
@@ -208,8 +217,27 @@ def _post_openfigi(jobs: list[dict]) -> list[dict]:
     with urllib.request.urlopen(request, timeout=60) as response:
         answers = json.load(response)
     if not isinstance(answers, list) or len(answers) != len(jobs):
-        raise RuntimeError(f"OpenFIGI answered {str(answers)[:200]!r}")
+        raise OpenFigiRefusal(f"OpenFIGI answered {str(answers)[:200]!r}")
     return answers
+
+
+def _job_data(answer: dict) -> list[dict]:
+    """A job's matches; [] only for OpenFIGI's own "no match" warning."""
+    if "data" in answer:
+        return answer["data"]
+    if answer.get("warning") == NO_MATCH:
+        return []
+    raise OpenFigiRefusal(f"OpenFIGI job failed: {answer!r}")
+
+
+def _is_transient(exc: Exception) -> bool:
+    """Refusals, rate limits, server errors and network failures; not a
+    bad request or a bug, which fail at once."""
+    import urllib.error
+
+    if isinstance(exc, urllib.error.HTTPError):
+        return exc.code == 429 or exc.code >= 500
+    return isinstance(exc, OpenFigiRefusal | urllib.error.URLError | TimeoutError)
 
 
 OPENFIGI_RETRIES = 5
@@ -225,8 +253,8 @@ def _with_retries(post, pause: float = OPENFIGI_RETRY_PAUSE):
         for attempt in range(1, OPENFIGI_RETRIES + 1):
             try:
                 return post(jobs)
-            except Exception as exc:  # network errors and refusals alike
-                if attempt == OPENFIGI_RETRIES:
+            except Exception as exc:
+                if attempt == OPENFIGI_RETRIES or not _is_transient(exc):
                     raise
                 logging.getLogger(__name__).warning(
                     "OpenFIGI attempt %d failed (%s); retrying in %.0fs",
@@ -251,7 +279,10 @@ def openfigi_lookup(
     every exchange."""
     import time
 
-    post = _with_retries(post, retry_pause)
+    def checked(jobs: list[dict]) -> list[list[dict]]:
+        return [_job_data(a) for a in post(jobs)]
+
+    ask = _with_retries(checked, retry_pause)
 
     def batches(jobs):
         for i in range(0, len(jobs), OPENFIGI_BATCH):
@@ -262,16 +293,16 @@ def openfigi_lookup(
     rows = list(sample[["isin", "cusip"]].itertuples(index=False))
     out: dict[str, dict] = {}
     by_isin = [{"idType": "ID_ISIN", "idValue": r.isin, "exchCode": "US"} for r in rows]
-    answers = [a for batch in batches(by_isin) for a in post(batch)]
+    answers = [a for batch in batches(by_isin) for a in ask(batch)]
     for r, answer in zip(rows, answers, strict=True):
-        out[r.isin] = {"isin": answer.get("data", [])}
+        out[r.isin] = {"isin": answer}
     missing = [r for r in rows if not out[r.isin]["isin"] and r.cusip != NO_CUSIP]
     if missing:
         time.sleep(pause)
         by_cusip = [{"idType": "ID_CUSIP", "idValue": r.cusip} for r in missing]
-        answers = [a for batch in batches(by_cusip) for a in post(batch)]
+        answers = [a for batch in batches(by_cusip) for a in ask(batch)]
         for r, answer in zip(missing, answers, strict=True):
-            out[r.isin]["cusip"] = answer.get("data", [])
+            out[r.isin]["cusip"] = answer
     return out
 
 
@@ -301,6 +332,13 @@ def resolve_tickers(
     fetched."""
     from collections import Counter
 
+    repeated = (
+        overrides["isin"][overrides["isin"].duplicated()] if len(overrides) else []
+    )
+    if len(repeated):
+        raise ValueError(
+            f"ISINs set more than once in the overrides: {sorted(set(repeated))}"
+        )
     manual = overrides.set_index("isin") if len(overrides) else None
     rows = []
     for r in sample.itertuples(index=False):
@@ -327,4 +365,9 @@ def resolve_tickers(
                 "note": note,
             }
         )
-    return pd.DataFrame(rows)
+    out = pd.DataFrame(rows)
+    named = out.loc[out["ticker"] != "", "ticker"]
+    shared = sorted(set(named[named.duplicated()]))
+    if shared:
+        raise ValueError(f"tickers given to more than one company: {shared}")
+    return out
